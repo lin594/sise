@@ -1,5 +1,5 @@
 export type PrivateStateSnapshot = {
-  tutorial?: { step: import("./tutorial.js").TutorialStep } | null;
+  tutorial?: import("../game-core/tutorial.js").TutorialView | null;
   listeningHints?: import("./flow/listening-hints.js").ListeningHints;
   seatId: string;
   roomId: string;

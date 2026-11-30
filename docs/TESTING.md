@@ -359,7 +359,7 @@ RECONNECT_GRACE_MS=10000 PLAYWRIGHT_CHANNEL=chrome npx playwright test tests/e2e
 
 ## 教学回归
 
-`tests/e2e/tutorial.spec.ts` 纳入 Chromium / WebKit，覆盖正常抓吃碰胡、吃后刷新恢复、568×320 / 375×667 / 桌面首屏操作与结算按钮、禁用存储、键盘、退出和拒绝客户端夹具。`tests/rooms/tutorial.test.ts` 验证 117 张牌守恒、私有进度恢复、重试决策键与未接受动作不推进。真实读屏与真机验收另记发布清单，自动化 aria 状态检查不替代真机读屏。
+`tests/e2e/tutorial.spec.ts` 在 Chromium 和 WebKit 中验证两条学习路线、答错重试、换路线、建房失败重试和禁用存储。568×320、375×667 和桌面实际走完抓、吃、碰、胡，覆盖展开提示、吃后刷新恢复、两种散牌出牌顺序及结算后的去向。`server/src/tests/rooms/tutorial.test.ts` 验证牌守恒、私有路线与进度、旧快照恢复、不限时决策和重开。`tests/integration/tutorial.spec.ts` 验证建房参数和教学房隔离。真机和实际读屏验收另记发布清单。
 
 WebKit 回归与 Chromium 一样使用独立 runner 分片：三片分别运行 `--project=webkit-responsive --shard=1/3`、`2/3`、`3/3`，每片仍为单 worker 和独立服务端进程。测试匹配范围、超时、错误断言、失败 trace、容器检查及 CI gate 均保留。
 `context-hints.spec.ts`（Chromium / WebKit）验证小屏合法吃牌解释、键盘关闭、同概念去重、设置重置、开关持久化以及存储禁用后照常出牌。自动化检查 aria-live 文本；实际读屏仍列为真机待验证。

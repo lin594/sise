@@ -169,6 +169,7 @@
       :start-label="lobbyStartLabel"
       :start-hint="lobbyStartHint"
       :start-pending="(enteringLobby && !hasLobbySession) || roundStartPending"
+      :tutorial-start-error="globalError"
       :join-error="joinError"
       :host-player-id="state?.hostPlayerId || ''"
       :my-seat-id="mySeatId"
@@ -192,7 +193,7 @@
       :ready-pending="lobbyReadyPending"
       @start="startSelectedMode"
       @select-mode="startLobbyMode"
-      @start-tutorial="startPracticeLobby(true)"
+      @start-tutorial="startPracticeLobby"
       @copy-invite="copyInviteLink"
       @share-invite="shareInviteLink"
       @show-invite-qr="showInviteQr"
@@ -290,9 +291,19 @@
         @discard-card="sendDiscardCard"
         @submit-action="onPanelSubmit"
       >
-        <template #guidance>
+        <template #guidance="decision">
           <ContextHint v-if="currentHint && !tutorial" :concept="currentHint" :text="contextHintText" @dismiss="dismissContextHintAndRestoreFocus" @disable="disableContextHintsAndRestoreFocus" />
-          <TutorialGuide v-if="tutorial" :step="tutorial.step" :actions="availableActions" @next="sendTutorialCommand('next')" @restart="sendTutorialCommand('restart')" />
+          <TutorialGuide
+            v-if="tutorial"
+            :step="tutorial.step"
+            :track="tutorial.track"
+            :actions="availableActions"
+            :can-act="decision.canAct"
+            :can-discard="decision.canDiscard"
+            :response-phase="state?.responsePhase || ''"
+            @next="sendTutorialCommand('next')"
+            @restart="sendTutorialCommand('restart')"
+          />
         </template>
         <template #declaration>
           <DeclarationPanel
@@ -522,7 +533,7 @@
           <template v-if="tutorial">
             <button class="primary" data-testid="tutorial-practice" :disabled="enteringLobby" @click="finishTutorial(false)">自己练一局</button>
             <button class="ghost" data-testid="tutorial-invite" :disabled="enteringLobby" @click="finishTutorial(true)">邀请朋友</button>
-            <p>演练已完成。普通牌局使用完整手牌与正式结算。</p>
+            <p class="host-actions-hint">下一局会发完整手牌。看到同色的车和马，可以留下来等炮。</p>
           </template>
           <template v-else-if="state?.roomMode === 'match'">
             <button
@@ -970,7 +981,6 @@ const showModeLobby = computed(() => {
   return isWaiting.value || (enteredFrontLobby.value && !state.value);
 });
 const showGameTools = computed(() => isDeclaring.value || isPlaying.value || isEnded.value);
-const roomNavigationProtected = computed(() => hasLobbySession.value || isConnectingWithoutState.value);
 const {
   canPressStartGame,
   canStartSelectedMode,
@@ -1210,9 +1220,13 @@ const gameToolsRef = ref<{
   requestExit: () => Promise<void>;
 } | null>(null);
 const lobbyPageRef = ref<{
+  tutorialEntryOpen: boolean;
   handleNavigationBack: () => boolean;
   requestLeaveRoom: () => Promise<void>;
 } | null>(null);
+const roomNavigationProtected = computed(() =>
+  hasLobbySession.value || isConnectingWithoutState.value || Boolean(lobbyPageRef.value?.tutorialEntryOpen)
+);
 const { inviteCopyFallbackUrl, inviteQrUrl, inviteQrRoomId, inviteActionPending, copyInviteLink, shareInviteLink, shareGame, showInviteQr, closeInviteQr, closeInviteCopyFallback } = useInviteActions({ activeRoomId, globalError, showGlobalNotice });
 const canShareInvite = true;
 let globalNoticeTimer: number | null = null;

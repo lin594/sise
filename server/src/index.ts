@@ -1,4 +1,5 @@
 import { isPublicMatchmakingAllowed } from "./http/public-matchmaking.js";
+import { isTutorialTrack, type TutorialTrack } from "./game-core/tutorial.js";
 import { ProductAnalytics, configureProductAnalytics } from "./analytics/runtime.js";
 import { RedisProductEventStore } from "./analytics/redis-store.js";
 import { receiveProductEvent } from "./http/product-events.js";
@@ -108,9 +109,9 @@ function createHostKey(): string {
   return randomBytes(24).toString("base64url");
 }
 
-async function createGameRoom(mode: "friends" | "practice", tutorial = false) {
+async function createGameRoom(mode: "friends" | "practice", tutorialTrack?: TutorialTrack) {
   const hostKey = createHostKey();
-  const created = await matchMaker.createRoom("four-color", { roomMode: mode, hostKey, tutorial });
+  const created = await matchMaker.createRoom("four-color", { roomMode: mode, hostKey, tutorial: Boolean(tutorialTrack), tutorialTrack });
   return { roomId: created.roomId, hostKey };
 }
 
@@ -146,10 +147,15 @@ app.post("/rooms", roomCreationLimit, async (req, res) => {
       res.status(400).json({ ok: false, message: "mode must be friends or practice" });
       return;
     }
-    if ((req.body?.tutorial !== undefined && typeof req.body.tutorial !== "boolean") || (req.body?.tutorial === true && mode !== "practice") || Object.keys(req.body ?? {}).some(key => !["mode", "tutorial"].includes(key))) {
-      res.status(400).json({ ok: false, message: "invalid room options" }); return;
+    const { tutorial, tutorialTrack } = req.body;
+    if ((tutorial !== undefined && typeof tutorial !== "boolean")
+      || (tutorial === true && mode !== "practice")
+      || (tutorialTrack !== undefined && (tutorial !== true || !isTutorialTrack(tutorialTrack)))
+      || Object.keys(req.body).some(key => !["mode", "tutorial", "tutorialTrack"].includes(key))) {
+      res.status(400).json({ ok: false, message: "invalid room options" });
+      return;
     }
-    const created = await createGameRoom(mode, req.body?.tutorial === true);
+    const created = await createGameRoom(mode, tutorial ? tutorialTrack ?? "beginner" : undefined);
     res.json({ ok: true, ...created });
   } catch (error) {
     const message = error instanceof Error ? error.message : "failed to create room";

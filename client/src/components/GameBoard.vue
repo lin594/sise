@@ -592,7 +592,9 @@
       :aria-label="playerAccessibleSummary(selfPlayer, selfGroupBlocks.length)"
       ref="selfZoneRef"
     >
-      <div v-if="props.guidanceActive" class="board-guidance"><slot name="guidance" /></div>
+      <div v-if="props.guidanceActive" class="board-guidance">
+        <slot name="guidance" :canAct="canAct" :canDiscard="canDiscard" />
+      </div>
       <div class="clock-slot">
         <span
           v-if="showDecisionClock"

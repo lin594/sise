@@ -1,12 +1,14 @@
 import { nextTick, type Ref } from "vue";
 import type { useRoom } from "./useRoom";
 import type { LobbyModeId } from "./useLobbyPresentation";
+import type { TutorialTrack } from "@/types/game";
 import { BACKEND_HTTP_URL } from "@/config/backend";
 import { apiErrorMessage } from "@/utils/http";
 import { beginProductMode, failProductMode, trackProductEvent } from "@/utils/productAnalytics";
 
 export type StartingRoomMode = "practice" | "offline_practice" | "friends" | "quick_match" | null;
 const HTTP_URL = BACKEND_HTTP_URL;
+const TUTORIAL_ROOM_REQUEST_TIMEOUT_MS = 15_000;
 type Room = ReturnType<typeof useRoom>;
 type LifecycleOptions = Pick<Room, "state" | "tutorial" | "connected" | "connect" | "startOfflinePractice" | "leaveRoom" | "joinError" | "activeRoomId"> & {
   entryName: Ref<string>;
@@ -28,6 +30,35 @@ type LifecycleOptions = Pick<Room, "state" | "tutorial" | "connected" | "connect
   requestRoundStart: () => boolean;
   maybeAutoStartPractice: () => void;
 };
+
+async function createPracticeRoom(tutorialTrack?: TutorialTrack) {
+  const tutorial = tutorialTrack !== undefined;
+  const controller = tutorial ? new AbortController() : undefined;
+  const timer = controller && window.setTimeout(() => controller.abort(), TUTORIAL_ROOM_REQUEST_TIMEOUT_MS);
+  try {
+    const response = await fetch(`${HTTP_URL}/rooms`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ mode: "practice", tutorial, tutorialTrack }),
+      signal: controller?.signal,
+    });
+    if (!response.ok) {
+      throw new Error(await apiErrorMessage(response, "创建单人练习房间失败，请稍后重试。"));
+    }
+    const payload = await response.json() as { ok?: boolean; roomId?: string; hostKey?: string; message?: string };
+    if (!payload?.ok || !payload.roomId) {
+      throw new Error(payload?.message || "创建单人练习房间失败");
+    }
+    return { roomId: payload.roomId, hostKey: payload.hostKey };
+  } catch (error) {
+    if (controller?.signal.aborted) {
+      throw new Error("创建教学房超时。你的答案已保留，可以再点一次「上桌演练」。");
+    }
+    throw error;
+  } finally {
+    window.clearTimeout(timer);
+  }
+}
 
 /** Mode creation/entry and exit orchestration over the existing room client. */
 export function useRoomLifecycle({ state, tutorial, connected, connect, startOfflinePractice, leaveRoom, joinError, activeRoomId, entryName, entryInviteRoomId, globalError, enteredFrontLobby, enteringLobby, restoringStoredSession, joiningFriendInvite, startingRoomMode, pendingPracticeAutoStart, selectedLobbyMode, hasLobbySession, generateRandomNickname, clearRoundStartPending, clearSeatClaimPending, clearLobbyReadyPending, clearSettlementTransitionPending, requestRoundStart, maybeAutoStartPractice }: LifecycleOptions) {
@@ -140,7 +171,7 @@ export function useRoomLifecycle({ state, tutorial, connected, connect, startOff
     else await startPracticeLobby();
   }
 
-  async function startPracticeLobby(tutorial = false) {
+  async function startPracticeLobby(tutorialTrack?: TutorialTrack) {
     if (enteringLobby.value) {
       return;
     }
@@ -148,24 +179,14 @@ export function useRoomLifecycle({ state, tutorial, connected, connect, startOff
     entryName.value = nickname;
     startingRoomMode.value = "practice";
     enteringLobby.value = true;
-    beginProductMode(tutorial ? "tutorial" : "practice");
+    globalError.value = "";
+    beginProductMode(tutorialTrack ? "tutorial" : "practice");
     try {
-      const response = await fetch(`${HTTP_URL}/rooms`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ mode: "practice", tutorial }),
-      });
-      if (!response.ok) {
-        throw new Error(await apiErrorMessage(response, "创建单人练习房间失败，请稍后重试。"));
-      }
-      const payload = (await response.json()) as { ok?: boolean; roomId?: string; hostKey?: string; message?: string };
-      if (!payload?.ok || !payload.roomId) {
-        throw new Error(payload?.message || "创建单人练习房间失败");
-      }
+      const { roomId, hostKey } = await createPracticeRoom(tutorialTrack);
       const ok = await connect({
         nameOverride: nickname,
-        roomId: payload.roomId,
-        hostKey: payload.hostKey,
+        roomId,
+        hostKey,
         forceNew: true,
       });
       if (!ok) {

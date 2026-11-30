@@ -4,9 +4,11 @@ import test from "node:test";
 import { FourColorGameRoom } from "../../rooms/GameRoom.js";
 import { GameState, PlayerState } from "../../schema/game-state.schema.js";
 import { createTutorialDeal, advanceTutorial } from "../../rooms/tutorial.js";
+import { createPendingResponse } from "../../rooms/flow/support.js";
+import type { TutorialTrack } from "../../game-core/tutorial.js";
 import { isRoomRecoverySnapshot } from "../../rooms/room-recovery.js";
 
-function roomForTutorial(): any {
+function roomForTutorial(track: TutorialTrack = "beginner"): any {
   const room = new FourColorGameRoom() as any;
   room.roomId = "teaching-test";
   room.state = new GameState();
@@ -21,7 +23,7 @@ function roomForTutorial(): any {
   room.configuredBotIds = new Set(["B", "C", "D"]);
   room.botIds = new Set(["B", "C", "D"]);
   room.seatByToken.set("private-teacher-token", "A");
-  room.tutorial = { seatId: "A", step: "intro" };
+  room.tutorial = { seatId: "A", step: "intro", track };
   room.tickBots = () => {};
   room.bootstrapRound();
   return room;
@@ -38,14 +40,16 @@ test("teaching fixture conserves all 117 physical cards and offers the normal gr
   room.onDispose();
 });
 test("progress is private, survives recovery, and restart invalidates old decisions", () => {
-  const room = roomForTutorial(); room.tutorial.step = "discard_chi";
+  const room = roomForTutorial("mahjong"); room.tutorial.step = "discard_chi";
   const snapshot = room.exportRecoverySnapshot();
   assert.equal(isRoomRecoverySnapshot(snapshot), true);
   const restored = new FourColorGameRoom() as any;
   restored.state = new GameState(); restored.state.restore(snapshot.state);
   restored.restoreRecoveryPrivateState(snapshot);
-  assert.deepEqual(restored.tutorial, { seatId: "A", step: "discard_chi" });
-  assert.equal(restored.collectiveResponseWindowMs, 120000);
+  assert.deepEqual(restored.tutorial, { seatId: "A", step: "discard_chi", track: "mahjong" });
+  const learnerView = { step: "discard_chi", track: "mahjong" };
+  assert.deepEqual(restored.getPrivateStateByToken("private-teacher-token").tutorial, learnerView);
+  assert.deepEqual(restored.buildClientRoomSnapshot("A").tutorial, learnerView);
   restored.tickBots = () => {};
   restored.resumeRecoveredRoom();
   assert.equal(restored.takeoverTimers.has("A"), false);
@@ -53,9 +57,16 @@ test("progress is private, survives recovery, and restart invalidates old decisi
   assert.equal(restored.botIds.has("A"), false);
   const key = room.buildDecisionTimerSnapshot("A").decisionKey;
   room.bootstrapRound();
+  assert.deepEqual(room.tutorial, { seatId: "A", step: "intro", track: "mahjong" });
   assert.notEqual(room.buildDecisionTimerSnapshot("A").decisionKey, key);
   assert.equal(room.state.publicDiscardPile.length, 1);
   assert.equal(room.playerHands.get("A").length, 8);
+  snapshot.privateState.tutorial.track = "arbitrary";
+  assert.equal(isRoomRecoverySnapshot(snapshot), false);
+  delete snapshot.privateState.tutorial.track;
+  assert.equal(isRoomRecoverySnapshot(snapshot), true);
+  restored.restoreRecoveryPrivateState(snapshot);
+  assert.equal(restored.tutorial.track, "beginner");
   snapshot.privateState.tutorial.step = "arbitrary";
   assert.equal(isRoomRecoverySnapshot(snapshot), false);
   room.onDispose(); restored.onDispose();
@@ -63,20 +74,67 @@ test("progress is private, survives recovery, and restart invalidates old decisi
 test("accepted hu waits for actual settlement and alternate legal choices offer retry", () => {
   assert.equal(advanceTutorial("hu", "hu"), "hu");
   assert.equal(advanceTutorial("complete", "hu"), "complete");
-  assert.equal(advanceTutorial("discard_chi", "discard", "white_pao_01"), "retry");
-  assert.equal(advanceTutorial("discard_chi", "discard", "white_shi_01"), "peng");
+  assert.equal(advanceTutorial("discard_chi", "discard", "green_ma_01"), "retry");
+  for (const [first, second] of [["white_shi_01", "white_pao_01"], ["white_pao_01", "white_shi_01"]]) {
+    const peng = advanceTutorial("discard_chi", "discard", first);
+    assert.equal(peng, "peng");
+    assert.equal(advanceTutorial(advanceTutorial(peng, "peng"), "discard", second), "hu");
+  }
   const room = roomForTutorial(); room.seatBySession.set("session", "A");
   room.tutorialActionAccepted = false;
   room.advanceTutorialAfterAction({sessionId:"session"}, "pass");
   assert.equal(room.tutorial.step, "intro");
+  const client = { sessionId: "session", send() {} };
+  room.tutorial.step = "eat";
+  room.state.responsePhase = "collective";
+  room.acknowledgeAction(client, "A", "chi");
+  room.advanceTutorialAfterAction(client, "chi");
+  assert.equal(room.tutorial.step, "eat");
+  room.state.responsePhase = "local_draw";
+  room.acknowledgeAction(client, "A", "chi");
+  room.advanceTutorialAfterAction(client, "chi");
+  assert.equal(room.tutorial.step, "discard_chi");
   room.onDispose();
+});
+
+test("tutorial learner can wait beyond the old deadline, recover, and explicitly pass a Peng", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: Date.now() });
+  const room = roomForTutorial("mahjong");
+  room.state.responsePhase = "collective";
+  room.pendingResponse = createPendingResponse("B", { id: "green_ma_03", type: "ma", color: "green" }, "draw");
+  room.startCollectivePolling();
+  const decision = room.buildDecisionTimerSnapshot("A");
+  assert.equal(decision.untimed, true);
+  assert.equal(decision.endsAt, 0);
+  assert.equal(room.collectiveTimer, null);
+  t.mock.timers.tick(125_000);
+  assert.equal(room.collectiveResponderId, "A");
+  assert.equal(room.getAvailableActions("A").find((a: any) => a.action === "peng").enabled, true);
+
+  const snapshot = room.exportRecoverySnapshot();
+  snapshot.privateState.collectiveResponseEndsAt = Date.now() + 120_000;
+  snapshot.privateState.responseTimerTotalMs = 120_000;
+  const restored = new FourColorGameRoom() as any;
+  restored.state = new GameState();
+  restored.state.restore(snapshot.state);
+  restored.restoreRecoveryPrivateState(snapshot);
+  restored.resumeRecoveredRoom();
+  assert.equal(restored.collectiveResponderId, "A");
+  assert.equal(restored.collectiveTimer, null);
+  const client = { sessionId: "returning", send() {} };
+  restored.seatBySession.set(client.sessionId, "A");
+  restored.state.players.get("A").connected = true;
+  const response = restored.pendingResponse;
+  restored.handleAction(client, { action: "pass" });
+  assert.ok(restored.pendingResponse !== response || restored.state.responsePhase !== "collective");
+  room.onDispose(); restored.onDispose();
 });
 
 
 test("public matchmaking cannot inject tutorial or recovery fixtures and preserves quick entry", () => {
   const options = { roomMode: "match", matchOpen: true, name: "玩家", playerToken: "local", profileToken: "profile" };
   assert.equal(isPublicMatchmakingAllowed("joinOrCreate", options), true);
-  for (const key of ["tutorial", "recoverySnapshot", "seed", "hand", "hostKey"]) assert.equal(isPublicMatchmakingAllowed("joinOrCreate", { ...options, [key]: {} }), false);
+  for (const key of ["tutorial", "tutorialTrack", "recoverySnapshot", "seed", "hand", "hostKey"]) assert.equal(isPublicMatchmakingAllowed("joinOrCreate", { ...options, [key]: {} }), false);
   assert.equal(isPublicMatchmakingAllowed("create", {tutorial:true}), false);
   assert.equal(isPublicMatchmakingAllowed("joinOrCreate", {roomMode:"practice"}), false);
   assert.equal(isPublicMatchmakingAllowed("joinById", {playerToken:"local"}), true);
