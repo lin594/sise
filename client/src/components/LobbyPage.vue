@@ -69,10 +69,11 @@
           <div class="mode-tiles" aria-hidden="true">
             <CardComp v-for="card in meldExamples.jmp" :key="card.id" :card="card" preview mode="long" size="sm" />
           </div>
-          <p>跟着教学认识牌，或直接和电脑练一局</p>
+          <p>第一次玩可以从认牌学起，会麻将可以直接学四色牌的不同玩法。</p>
           <small class="offline-readiness" :data-state="offlineReadinessState" data-testid="offline-readiness" role="status" aria-live="polite">{{ offlineReadinessLabel }}</small>
           <div class="practice-actions">
-            <button type="button" data-testid="tutorial-entry" :disabled="startPending" @click="$emit('start-tutorial')">跟着教学玩</button>
+            <button ref="tutorialEntryRef" type="button" data-testid="tutorial-entry" aria-haspopup="dialog"
+              :aria-expanded="tutorialEntryOpen" :disabled="startPending" @click="tutorialEntryOpen = true">跟着教学玩</button>
             <button type="button" data-testid="mode-practice_bots" :disabled="startPending" @click="$emit('select-mode', 'practice_bots')">直接练一局</button>
           </div>
         </article>
@@ -390,6 +391,11 @@
       <span v-if="startHint" class="start-hint" role="status" aria-live="polite">{{ startHint }}</span>
     </div>
 
+    <Teleport v-if="modes.length && tutorialEntryOpen" to=".layout">
+      <TutorialEntryDialog :pending="startPending" :error="tutorialStartError" @close="closeTutorialEntry"
+        @start="emit('start-tutorial', $event)" />
+    </Teleport>
+
     <Teleport v-if="guestProfileOpen" to=".layout">
       <div
         class="waiting-leave-mask guest-profile-mask"
@@ -479,8 +485,9 @@
 <script setup lang="ts">
 import { computed, nextTick, onUnmounted, ref, watch } from "vue";
 import CardComp from "./Card.vue";
+import TutorialEntryDialog from "./TutorialEntryDialog.vue";
 import { meldExamples } from "@/utils/cardExamples";
-import type { ScoringMode } from "@/types/game";
+import type { ScoringMode, TutorialTrack } from "@/types/game";
 
 type LobbyMode = {
   id: string;
@@ -512,6 +519,7 @@ const props = defineProps<{
   startLabel: string;
   startHint: string;
   startPending: boolean;
+  tutorialStartError?: string;
   joinError: string;
   hostPlayerId: string;
   mySeatId: string;
@@ -552,7 +560,7 @@ const emit = defineEmits<{
   "open-rules": [trigger: HTMLElement];
   start: [];
   "select-mode": [modeId: string];
-  "start-tutorial": [];
+  "start-tutorial": [track: TutorialTrack];
   "copy-invite": [];
   "share-invite": [];
   "show-invite-qr": [];
@@ -573,6 +581,15 @@ function requestRules(event: MouseEvent): void {
     emit("open-rules", event.currentTarget);
   }
 }
+
+const tutorialEntryRef = ref<HTMLButtonElement | null>(null);
+const tutorialEntryOpen = ref(false);
+async function closeTutorialEntry() {
+  tutorialEntryOpen.value = false;
+  await nextTick();
+  tutorialEntryRef.value?.focus();
+}
+watch(() => props.modes.length, count => { if (!count) tutorialEntryOpen.value = false; });
 
 const departureIntent = ref<"leave" | "dissolve" | null>(null);
 const fillRequested = ref(false);
@@ -773,6 +790,10 @@ async function closeGuestProfile(): Promise<void> {
 }
 
 function handleNavigationBack(): boolean {
+  if (tutorialEntryOpen.value) {
+    if (!props.startPending) void closeTutorialEntry();
+    return true;
+  }
   if (guestProfileOpen.value) {
     void closeGuestProfile();
     return true;
@@ -795,6 +816,7 @@ function trapGuestProfileFocus(event: KeyboardEvent): void {
 }
 
 defineExpose({
+  tutorialEntryOpen,
   handleNavigationBack,
   requestLeaveRoom,
 });

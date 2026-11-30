@@ -1,13 +1,13 @@
 import { createDeck } from "../rules/deck.js";
 import type { Card } from "../rules/types.js";
+import { isTutorialStep, isTutorialTrack, type TutorialStep, type TutorialTrack } from "../game-core/tutorial.js";
 
-export const TUTORIAL_STEPS = ["intro", "grab", "eat", "discard_chi", "peng", "discard_peng", "hu", "complete", "retry"] as const;
-export type TutorialStep = typeof TUTORIAL_STEPS[number];
-export interface TutorialProgress { seatId: string; step: TutorialStep }
+export interface TutorialProgress { seatId: string; step: TutorialStep; track?: TutorialTrack }
 export function isTutorialProgress(value: unknown): value is TutorialProgress {
   if (!value || typeof value !== "object") return false;
   const p = value as TutorialProgress;
-  return typeof p.seatId === "string" && p.seatId.length <= 128 && TUTORIAL_STEPS.includes(p.step);
+  return typeof p.seatId === "string" && p.seatId.length <= 128 && isTutorialStep(p.step)
+    && (p.track === undefined || isTutorialTrack(p.track));
 }
 
 /** Production teaching fixture. Physical cards are removed exactly once from a full deck. */
@@ -29,9 +29,10 @@ export function advanceTutorial(step: TutorialStep, action: string, cardId?: str
   if (step === "complete" || step === "retry") return step;
   if ((step === "intro" || step === "grab") && action === "pass") return "eat";
   if (step === "eat" && action === "chi") return "discard_chi";
-  if (step === "discard_chi" && action === "discard" && cardId === "white_shi_01") return "peng";
+  const discardedSingle = action === "discard" && (cardId === "white_shi_01" || cardId === "white_pao_01");
+  if (step === "discard_chi" && discardedSingle) return "peng";
   if (step === "peng" && action === "peng") return "discard_peng";
-  if (step === "discard_peng" && action === "discard" && cardId === "white_pao_01") return "hu";
+  if (step === "discard_peng" && discardedSingle) return "hu";
   if (step === "hu" && action === "hu") return "hu"; // Completion requires authoritative settlement.
   return "retry";
 }

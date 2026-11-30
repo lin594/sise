@@ -1,5 +1,6 @@
 import { productVisitId, setOfflinePracticeAnalyticsDisabled } from "@/utils/productAnalytics";
 import { OfflinePracticeSession } from "@game-core/offline-practice-session";
+import { isTutorialStep, isTutorialTrack, type TutorialView } from "@game-core/tutorial";
 import { sessionAudioMuted } from "@/composables/sessionAudio";
 import "@/config/browser-transport";
 import type { ListeningHints } from "@/types/game";
@@ -495,10 +496,10 @@ export function useRoom(playerName = "Player") {
   const privateHand = ref<Card[]>([]);
   const acceptedStateRevision = ref(-1);
   const publicSnapshotReady = ref(false);
-  const tutorial = ref<{ step: string } | null>(null);
+  const tutorial = ref<TutorialView | null>(null);
   const applyTutorial = (value: unknown) => {
-    const step = value && typeof value === "object" ? (value as { step?: unknown }).step : null;
-    tutorial.value = typeof step === "string" && ["intro", "grab", "eat", "discard_chi", "peng", "discard_peng", "hu", "complete", "retry"].includes(step) ? { step } : null;
+    const { step, track } = (value ?? {}) as Partial<TutorialView>;
+    tutorial.value = isTutorialStep(step) ? { step, track: isTutorialTrack(track) ? track : "beginner" } : null;
   };
   const listeningHints = ref<ListeningHints | null>(null);
   const quickPhrase = ref<{ seatId: string; phraseId: string; text: string; sequence: number } | null>(null);

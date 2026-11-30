@@ -2,6 +2,7 @@ import { emitProductEvent } from "../analytics/runtime.js";
 
 
 import { createTutorialDeal, advanceTutorial, type TutorialProgress } from "./tutorial.js";
+import type { TutorialTrack } from "../game-core/tutorial.js";
 import { countHiddenKans } from "../rules/declared-kans.js";
 import {
   buildVisibleRemainingByFace,
@@ -106,6 +107,7 @@ interface DeclareFishPayload {
 
 interface RoomCreateOptions {
   tutorial?: boolean;
+  tutorialTrack?: TutorialTrack;
   roomMode?: "practice" | "friends" | "match";
   hostKey?: string;
   recoverySnapshot?: RoomRecoverySnapshot;
@@ -164,7 +166,7 @@ export class FourColorGameRoom extends Room<{ state: GameState }> {
 
   private presentationTimer: ReturnType<typeof setTimeout> | null = null;
   private pendingPresentationEnd: { lastAction: string; winnerId: string | null; groups: string[] } | null = null;
-  private tutorial: TutorialProgress | null = null;
+  private tutorial: Required<TutorialProgress> | null = null;
   private tutorialActionAccepted = false;
   private configuredBotIds = new Set<string>(); // seats intentionally occupied by lobby bots
   private seatBySession = new Map<string, string>(); // sessionId -> seatId
@@ -329,7 +331,9 @@ export class FourColorGameRoom extends Room<{ state: GameState }> {
         ? options.roomMode
         : "practice";
       this.hostKey = String(options.hostKey ?? "").trim();
-      if (options.tutorial === true && this.state.roomMode === "practice") this.tutorial = { seatId: "", step: "intro" };
+      if (options.tutorial === true && this.state.roomMode === "practice") {
+        this.tutorial = { seatId: "", step: "intro", track: options.tutorialTrack ?? "beginner" };
+      }
     }
     if (this.state.roomMode === "match") {
       this.maxClients = this.targetSeats;
@@ -756,8 +760,7 @@ export class FourColorGameRoom extends Room<{ state: GameState }> {
   private restoreRecoveryPrivateState(snapshot: RoomRecoverySnapshot): void {
     const privateState = snapshot.privateState;
     this.gameSession.useRuleSet(privateState.ruleRef ?? ruleRefFromLegacyVersion(privateState.ruleVersion));
-    this.tutorial = privateState.tutorial ? { ...privateState.tutorial } : null;
-    if (this.tutorial) this.collectiveResponseWindowMs = 120_000;
+    this.tutorial = privateState.tutorial ? { ...privateState.tutorial, track: privateState.tutorial.track ?? "beginner" } : null;
     this.pendingPresentationEnd = privateState.pendingPresentationEnd ?? null;
     const cloneCards = (cards: Card[]) => cards.map((card) => ({ ...card }));
     this.roomIdleExpiresAt = privateState.roomIdleExpiresAt;
@@ -823,6 +826,12 @@ export class FourColorGameRoom extends Room<{ state: GameState }> {
     this.collectiveQueue = [...privateState.collectiveQueue];
     this.collectiveCursor = privateState.collectiveCursor;
     this.collectiveResponderId = privateState.collectiveResponderId;
+    if (this.tutorial && this.state.responsePhase === "collective") {
+      // Older tutorials used a 120 s deadline and could pause on a pass-only seat.
+      // Rebuild the poll from the saved choices under the self-paced rules.
+      this.collectiveResponseEndsAt = 0;
+      this.collectiveResponderId = null;
+    }
     this.debugSeq = privateState.debugSeq;
     this.roundDealerId = privateState.roundDealerId;
     this.lastRoundResult = privateState.lastRoundResult
@@ -1906,12 +1915,12 @@ export class FourColorGameRoom extends Room<{ state: GameState }> {
 
   private bootstrapTutorial(): void {
     const learner = this.playerOrder.find(id => !this.configuredBotIds.has(id));
-    if (!learner) return;
+    if (!learner || !this.tutorial) return;
     this.clearBotTimer();
     this.resetCollectivePolling();
     this.responseDecisionWindowId += 1;
-    this.collectiveResponseWindowMs = 120_000;
-    this.tutorial = { seatId: learner, step: "intro" };
+    this.tutorial.seatId = learner;
+    this.tutorial.step = "intro";
     const deal = createTutorialDeal();
     this.deck = deal.deck;
     this.playerHands.set(learner, deal.hand);
@@ -2156,15 +2165,15 @@ export class FourColorGameRoom extends Room<{ state: GameState }> {
 
   /**
    * 作用：判断某座位当前是否享有单人练习的真人不限时决策。
-   * 关键输入/输出：输入座位 ID；仅在线真人且正轮到其声明、响应或出牌时返回 true。
-   * 副作用：无。机器人与断线托管永远保持计时，以免无人牌局停滞。
+   * 普通练习只等待在线真人的本地决策。教学还等待学员抢牌和断线重连。
    */
   private isPracticeDecisionUntimed(seatId: string): boolean {
     if (this.state.roomMode !== "practice") {
       return false;
     }
     const player = this.state.players.get(seatId);
-    if (!player || !player.connected || player.isBot || this.botIds.has(seatId)) {
+    const learner = this.tutorial?.seatId === seatId;
+    if (!player || (!player.connected && !learner) || player.isBot || this.botIds.has(seatId)) {
       return false;
     }
     if (this.state.phase === "declaring") {
@@ -2173,8 +2182,9 @@ export class FourColorGameRoom extends Room<{ state: GameState }> {
     if (this.state.phase !== "playing" || !this.pendingResponse) {
       return false;
     }
-    // 练习模式的本地思考可以不限时；全局拦截仍是共享的最多三秒窗口。
-    if (this.state.responsePhase === "collective") return false;
+    if (this.state.responsePhase === "collective") {
+      return learner && this.collectiveResponderId === seatId;
+    }
     return (
       this.pendingResponse.ownerId === seatId &&
       (this.state.currentPlayerId === seatId || this.awaitingDiscardOwnerId === seatId)
@@ -2548,7 +2558,10 @@ export class FourColorGameRoom extends Room<{ state: GameState }> {
     action: ActionType | "discard",
     submittedDecisionKey?: string,
   ): void {
-    if (this.tutorial?.seatId === seatId) this.tutorialActionAccepted = true;
+    // A collective Chi reserves a choice. Advance the lesson when local Chi actually executes.
+    if (this.tutorial?.seatId === seatId && !(action === "chi" && this.state.responsePhase === "collective")) {
+      this.tutorialActionAccepted = true;
+    }
     client.send("action_received", {
       action,
       decisionKey: submittedDecisionKey || this.buildDecisionTimerSnapshot(seatId).decisionKey,
@@ -2981,6 +2994,9 @@ export class FourColorGameRoom extends Room<{ state: GameState }> {
   }
 
   private currentCollectiveResponseWindowMs(): number {
+    // Only the learner and bots play here. Poll actual interrupts, skipping pass-only seats.
+    // The learner's decision is untimed, so there is no shared waiting period.
+    if (this.tutorial) return 0;
     const connectedHumans = this.playerOrder.filter((seatId) => {
       const player = this.state.players.get(seatId);
       return Boolean(player?.connected && !player.isConfiguredBot && !this.botIds.has(seatId));
@@ -3852,7 +3868,7 @@ export class FourColorGameRoom extends Room<{ state: GameState }> {
         ...card,
         isHidden: false,
       })),
-      tutorial: this.tutorial?.seatId === seatId ? { step: this.tutorial.step } : null,
+      tutorial: this.tutorial?.seatId === seatId ? { step: this.tutorial.step, track: this.tutorial.track } : null,
       listeningHints: this.buildListeningHints(seatId),
       availableActions: decisionView.availableActions,
       decisionTimer: decisionView.decisionTimer,
@@ -3873,7 +3889,7 @@ export class FourColorGameRoom extends Room<{ state: GameState }> {
         ...card,
         isHidden: false,
       })),
-      tutorial: this.tutorial?.seatId === seatId ? { step: this.tutorial.step } : null,
+      tutorial: this.tutorial?.seatId === seatId ? { step: this.tutorial.step, track: this.tutorial.track } : null,
       listeningHints: this.buildListeningHints(seatId),
       availableActions: decisionView.availableActions,
       decisionTimer: decisionView.decisionTimer,
@@ -4320,7 +4336,7 @@ export class FourColorGameRoom extends Room<{ state: GameState }> {
       this.responseDecisionWindowId += 1;
     }
     const decisionSeatId = isCollectivePhase ? this.collectiveResponderId ?? "" : this.pendingResponse?.ownerId ?? "";
-    if (!isCollectivePhase && decisionSeatId && this.isPracticeDecisionUntimed(decisionSeatId)) {
+    if (decisionSeatId && this.isPracticeDecisionUntimed(decisionSeatId)) {
       this.responseTimerTotalMs = 0;
       this.state.responseEndsAt = 0;
       this.traceStep(

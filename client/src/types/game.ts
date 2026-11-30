@@ -1,3 +1,4 @@
+export type { TutorialTrack } from "@game-core/tutorial";
 export type SkinId = "cyber-minimal" | "licheng-water" | "puxian-house" | "meizhou-sea";
 export type RenderedTableLayoutId = "compact" | "mahjong" | "classic";
 export type TableLayoutId = RenderedTableLayoutId | "adaptive";

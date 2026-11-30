@@ -1,6 +1,7 @@
 import { nextTick, type Ref } from "vue";
 import type { useRoom } from "./useRoom";
 import type { LobbyModeId } from "./useLobbyPresentation";
+import type { TutorialTrack } from "@/types/game";
 import { BACKEND_HTTP_URL } from "@/config/backend";
 import { apiErrorMessage } from "@/utils/http";
 import { beginProductMode, failProductMode, trackProductEvent } from "@/utils/productAnalytics";
@@ -140,7 +141,7 @@ export function useRoomLifecycle({ state, tutorial, connected, connect, startOff
     else await startPracticeLobby();
   }
 
-  async function startPracticeLobby(tutorial = false) {
+  async function startPracticeLobby(tutorialTrack?: TutorialTrack) {
     if (enteringLobby.value) {
       return;
     }
@@ -148,12 +149,14 @@ export function useRoomLifecycle({ state, tutorial, connected, connect, startOff
     entryName.value = nickname;
     startingRoomMode.value = "practice";
     enteringLobby.value = true;
+    globalError.value = "";
+    const tutorial = tutorialTrack !== undefined;
     beginProductMode(tutorial ? "tutorial" : "practice");
     try {
       const response = await fetch(`${HTTP_URL}/rooms`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ mode: "practice", tutorial }),
+        body: JSON.stringify({ mode: "practice", tutorial, tutorialTrack }),
       });
       if (!response.ok) {
         throw new Error(await apiErrorMessage(response, "创建单人练习房间失败，请稍后重试。"));
