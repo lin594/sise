@@ -124,6 +124,33 @@ test.describe('tutorial room creation', () => {
     await dialog.getByTestId('tutorial-start-table').click();
     await expect(page.getByTestId('tutorial-guide')).toHaveAttribute('data-track', 'mahjong');
   });
+
+  test('a stalled request times out and waits for one explicit retry', async ({ page }) => {
+    const requests: string[] = [];
+    await page.route('**/rooms', async route => {
+      requests.push(route.request().postDataJSON().tutorialTrack);
+      if (requests.length > 1) await route.continue();
+    });
+    await page.clock.install();
+    await page.goto('/');
+    await chooseLesson(page, 'mahjong');
+    const dialog = page.getByTestId('tutorial-entry-dialog');
+    const start = dialog.getByTestId('tutorial-start-table');
+    await expect(start).toBeDisabled();
+    await expect.poll(() => requests.length).toBe(1);
+    await page.clock.fastForward(15_000);
+    await expect(dialog.getByRole('alert')).toContainText('创建教学房超时');
+    await expect(dialog.getByTestId('tutorial-answer-center')).toHaveAttribute('aria-pressed', 'true');
+    await expect(dialog.getByTestId('tutorial-close')).toBeEnabled();
+    await expect(start).toBeFocused();
+    expect(requests).toEqual(['mahjong']);
+    await start.evaluate(button => {
+      (button as HTMLButtonElement).click();
+      (button as HTMLButtonElement).click();
+    });
+    await expect(page.getByTestId('tutorial-guide')).toHaveAttribute('data-track', 'mahjong');
+    expect(requests).toEqual(['mahjong', 'mahjong']);
+  });
 });
 
 test('tutorial works with storage disabled and explicit exit clears guidance', async ({ page }) => {
