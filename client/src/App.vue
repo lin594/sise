@@ -182,7 +182,7 @@
       :has-saved-practice="hasSavedPractice"
       :practice-strength="practiceStrength"
       :local-practice-stats="localPracticeStats"
-      :guest-profile-summary="guestProfileSummary || (localPracticeStats.rounds ? `本机练习 ${localPracticeStats.rounds} 局` : '')"
+      :guest-profile-summary="lobbyRecordSummary"
       :guest-profile-name="guestProfile?.nickname || entryName"
       :guest-profile-rounds="guestProfile?.roundsPlayed || 0"
       :guest-profile-wins="guestProfile?.huWins || 0"
@@ -992,6 +992,9 @@ const showModeLobby = computed(() => {
   return isWaiting.value || (enteredFrontLobby.value && !state.value);
 });
 const showGameTools = computed(() => isDeclaring.value || isPlaying.value || isEnded.value);
+const lobbyRecordSummary = computed(() => !guestProfile.value?.roundsPlayed && localPracticeStats.value.rounds
+  ? `本机练习 ${localPracticeStats.value.rounds} 局`
+  : guestProfileSummary.value);
 const appUpdateOpen = ref(false);
 let appUpdateTrigger: HTMLElement | null = null;
 const appUpdateDescription = computed(() => activeRoomId.value !== "offline-practice"
