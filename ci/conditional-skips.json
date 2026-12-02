@@ -14,5 +14,9 @@
   {
     "file": "offline-practice.spec.ts",
     "line": "test.skip(browserName !== \"webkit\", \"WebKit-specific Service Worker and local-engine coverage.\");"
+  },
+  {
+    "file": "offline-practice.spec.ts",
+    "line": "test.skip(browserName === \"webkit\", \"Playwright WebKit blocks cached navigation with context.setOffline(true).\");"
   }
 ]

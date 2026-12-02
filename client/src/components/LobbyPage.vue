@@ -74,7 +74,16 @@
           <div class="practice-actions">
             <button ref="tutorialEntryRef" type="button" data-testid="tutorial-entry" aria-haspopup="dialog"
               :aria-expanded="tutorialEntryOpen" :disabled="startPending" @click="tutorialEntryOpen = true">跟着教学玩</button>
-            <button type="button" data-testid="mode-practice_bots" :disabled="startPending" @click="$emit('select-mode', 'practice_bots')">直接练一局</button>
+            <button type="button" data-testid="mode-practice_bots" :disabled="startPending" @click="$emit('select-mode', 'practice_bots')">{{ hasSavedPractice ? "继续上次练习" : "直接练一局" }}</button>
+          </div>
+          <div class="practice-options">
+            <label for="practice-strength">{{ hasSavedPractice ? "下局电脑难度" : "电脑难度" }}</label>
+            <select id="practice-strength" :value="practiceStrength" :disabled="startPending"
+              @change="emit('practice-strength', Number(($event.currentTarget as HTMLSelectElement).value) as PracticeStrength)">
+              <option v-for="level in botLevels" :key="level.id" :value="level.strength">{{ level.label }}</option>
+            </select>
+            <button v-if="hasSavedPractice" type="button" class="ghost" data-testid="restart-practice"
+              :disabled="startPending" @click="emit('restart-practice')">放弃本局，重新发牌</button>
           </div>
         </article>
         <button
@@ -422,11 +431,18 @@
             </div>
           </header>
           <p class="guest-profile-name">昵称：<strong>{{ guestProfileName || "牌友" }}</strong></p>
-          <div class="guest-profile-stats" aria-label="我的战绩统计">
+          <h3 class="practice-stats-heading">联网牌局</h3>
+          <div class="guest-profile-stats" aria-label="联网牌局统计">
             <div><span data-testid="guest-profile-rounds">{{ normalizedProfileRounds }}</span><small>已玩局数</small></div>
             <div><span data-testid="guest-profile-wins">{{ normalizedProfileWins }}</span><small>胡牌局数</small></div>
             <div><span data-testid="guest-profile-win-rate">{{ guestProfileWinRate }}</span><small>胡牌率</small></div>
             <div><span data-testid="guest-profile-score">{{ signedScore(normalizedProfileScore) }}分</span><small>累计总分</small></div>
+          </div>
+          <h3 class="practice-stats-heading">本机练习</h3>
+          <div class="guest-profile-stats practice-stats" aria-label="本机练习统计">
+            <div><span data-testid="local-practice-rounds">{{ localPracticeStats.rounds }}</span><small>已练局数</small></div>
+            <div><span>{{ localPracticeStats.wins }}</span><small>胡牌局数</small></div>
+            <div><span>{{ localPracticeStats.best === null ? "—" : `${signedScore(localPracticeStats.best)}分` }}</span><small>最高单局分</small></div>
           </div>
           <p id="guest-profile-description" class="guest-profile-explanation">
             每局结束后会更新战绩。请用当前浏览器查看；清除浏览器数据后无法找回。
@@ -487,6 +503,7 @@ import { computed, nextTick, onUnmounted, ref, watch } from "vue";
 import CardComp from "./Card.vue";
 import TutorialEntryDialog from "./TutorialEntryDialog.vue";
 import { meldExamples } from "@/utils/cardExamples";
+import type { PracticeStrength } from "@game-core/offline-practice-session";
 import type { ScoringMode, TutorialTrack } from "@/types/game";
 
 type LobbyMode = {
@@ -534,6 +551,9 @@ const props = defineProps<{
   readyPending: boolean | null;
   scoringMode: ScoringMode;
   completedRounds: number;
+  hasSavedPractice: boolean;
+  practiceStrength: PracticeStrength;
+  localPracticeStats: { rounds: number; wins: number; best: number | null };
   guestProfileSummary: string;
   guestProfileName: string;
   guestProfileRounds: number;
@@ -561,6 +581,8 @@ const emit = defineEmits<{
   start: [];
   "select-mode": [modeId: string];
   "start-tutorial": [track: TutorialTrack];
+  "restart-practice": [];
+  "practice-strength": [strength: PracticeStrength];
   "copy-invite": [];
   "share-invite": [];
   "show-invite-qr": [];
@@ -845,6 +867,20 @@ function trapLeaveFocus(event: KeyboardEvent): void {
 </script>
 
 <style scoped>
+.practice-options { display: flex; align-items: center; flex-wrap: wrap; gap: .4rem; }
+.practice-options select {
+  min-height: 44px;
+  padding: .35rem;
+  border: 1px solid var(--ui-border, #64748b);
+  border-radius: .4rem;
+  background: var(--ui-raised, #1e293b);
+  color: var(--ui-text, #e2e8f0);
+  font: inherit;
+}
+.practice-options button { min-height: 44px; }
+.practice-stats-heading { margin: .65rem 0 0; font-size: .95rem; }
+.guest-profile-stats.practice-stats { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+
 .repository-link { display: flex; align-items: center; justify-content: center; min-height: 44px; padding: 8px 12px; color: var(--ui-accent-text); text-underline-offset: 3px; }
 .repository-link:focus-visible { outline: 2px solid currentColor; outline-offset: -2px; border-radius: 8px; }
 .lobby {

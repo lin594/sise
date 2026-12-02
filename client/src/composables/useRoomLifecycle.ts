@@ -113,15 +113,15 @@ export function useRoomLifecycle({ state, tutorial, connected, connect, startOff
     }
   }
 
-  function startOfflinePracticeLobby() {
-    if (enteringLobby.value) return;
+  function startOfflinePracticeLobby(restart = false) {
+    if (enteringLobby.value || hasLobbySession.value) return;
     const nickname = entryName.value.trim().slice(0, 16) || generateRandomNickname();
     entryName.value = nickname;
     startingRoomMode.value = "offline_practice";
     enteringLobby.value = true;
     globalError.value = "";
     try {
-      if (!startOfflinePractice(nickname)) throw new Error("单人练习启动失败，请重试。");
+      if (!startOfflinePractice(nickname, { restart })) throw new Error("单人练习启动失败，请重试。");
     } catch (error) {
       globalError.value = error instanceof Error ? error.message : "单人练习启动失败，请重试。";
       startingRoomMode.value = null;
@@ -246,5 +246,5 @@ export function useRoomLifecycle({ state, tutorial, connected, connect, startOff
     }
   }
 
-  return { returnToModeSelectionFromRoom, handleLeaveRoom, startLobbyMode, startSelectedMode, finishTutorial, startPracticeLobby };
+  return { returnToModeSelectionFromRoom, handleLeaveRoom, startLobbyMode, startSelectedMode, finishTutorial, startPracticeLobby, startOfflinePracticeLobby };
 }
