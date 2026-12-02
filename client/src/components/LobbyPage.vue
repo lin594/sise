@@ -76,15 +76,6 @@
               :aria-expanded="tutorialEntryOpen" :disabled="startPending" @click="tutorialEntryOpen = true">跟着教学玩</button>
             <button type="button" data-testid="mode-practice_bots" :disabled="startPending" @click="$emit('select-mode', 'practice_bots')">{{ hasSavedPractice ? "继续上次练习" : "直接练一局" }}</button>
           </div>
-          <div class="practice-options">
-            <label for="practice-strength">{{ hasSavedPractice ? "下局电脑难度" : "电脑难度" }}</label>
-            <select id="practice-strength" :value="practiceStrength" :disabled="startPending"
-              @change="emit('practice-strength', Number(($event.currentTarget as HTMLSelectElement).value) as PracticeStrength)">
-              <option v-for="level in botLevels" :key="level.id" :value="level.strength">{{ level.label }}</option>
-            </select>
-            <button v-if="hasSavedPractice" type="button" class="ghost" data-testid="restart-practice"
-              :disabled="startPending" @click="emit('restart-practice')">放弃本局，重新发牌</button>
-          </div>
         </article>
         <button
           v-for="mode in modes.filter(item => item.id !== 'practice_bots')"
@@ -107,6 +98,16 @@
           <p>{{ mode.description }}</p>
           <span class="mode-enter">{{ mode.id === "friends" ? "创建好友房" : mode.id === "quick_match" ? "开始配桌" : "直接练一局" }} <span aria-hidden="true">↗</span></span>
         </button>
+      </div>
+
+      <div v-if="modes.length" class="practice-options">
+        <label for="practice-strength">{{ hasSavedPractice ? "下局练习电脑难度" : "练习电脑难度" }}</label>
+        <select id="practice-strength" :value="practiceStrength" :disabled="startPending"
+          @change="emit('practice-strength', Number(($event.currentTarget as HTMLSelectElement).value) as PracticeStrength)">
+          <option v-for="level in botLevels" :key="level.id" :value="level.strength">{{ level.label }}</option>
+        </select>
+        <button v-if="hasSavedPractice" type="button" class="ghost" data-testid="restart-practice"
+          :disabled="startPending" @click="emit('restart-practice')">放弃本局，重新发牌</button>
       </div>
 
       <slot v-if="modes.length" name="recommendation" />
@@ -867,7 +868,14 @@ function trapLeaveFocus(event: KeyboardEvent): void {
 </script>
 
 <style scoped>
-.practice-options { display: flex; align-items: center; flex-wrap: wrap; gap: .4rem; }
+.practice-options {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: .4rem .6rem;
+  padding-inline: .35rem;
+  font-size: var(--lobby-control-font, 14px);
+}
 .practice-options select {
   min-height: 44px;
   padding: .35rem;

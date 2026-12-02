@@ -160,8 +160,8 @@ test("leaving during a pending action cancels old automation before a new deal",
   await page.getByTestId("game-settings").click();
   await page.getByTestId("game-exit").click();
   await page.getByTestId("confirm-exit").click();
-  await expect(page.getByTestId("mode-practice_bots")).toBeVisible();
-  await page.getByTestId("mode-practice_bots").click();
+  await expect(page.getByTestId("mode-practice_bots")).toHaveText("继续上次练习");
+  await page.getByTestId("restart-practice").click();
   const opening = await state(page);
   expect(opening.lastAction).toMatch(/^DEALER_PICK/);
   await page.waitForTimeout(1600);
