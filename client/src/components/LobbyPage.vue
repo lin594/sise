@@ -114,9 +114,10 @@
         >{{ invitePending === "share" ? "正在打开…" : "分享四色牌" }}</button>
       </div>
 
-      <a v-if="modes.length" class="repository-link" data-testid="repository-link"
-        href="https://github.com/lin594/sise" target="_blank" rel="noopener noreferrer"
-        aria-label="联系我们，打开 GitHub 仓库（新窗口）">联系我们 · GitHub ↗</a>
+      <button v-if="modes.length" ref="feedbackButton" class="ghost feedback-link" type="button"
+        data-testid="open-player-feedback" aria-haspopup="dialog" :aria-expanded="feedbackOpen"
+        @click="feedbackOpen = true">反馈体验</button>
+      <PlayerFeedbackDialog v-if="modes.length && feedbackOpen" @close="closeFeedback" />
 
       <div v-if="roomMode === 'friends' && roomId" class="invite-card">
         <div>
@@ -486,6 +487,7 @@
 import { computed, nextTick, onUnmounted, ref, watch } from "vue";
 import CardComp from "./Card.vue";
 import TutorialEntryDialog from "./TutorialEntryDialog.vue";
+import PlayerFeedbackDialog from "./PlayerFeedbackDialog.vue";
 import { meldExamples } from "@/utils/cardExamples";
 import type { ScoringMode, TutorialTrack } from "@/types/game";
 
@@ -580,6 +582,14 @@ function requestRules(event: MouseEvent): void {
   if (event.currentTarget instanceof HTMLElement) {
     emit("open-rules", event.currentTarget);
   }
+}
+
+const feedbackOpen = ref(false);
+const feedbackButton = ref<HTMLButtonElement>();
+async function closeFeedback(): Promise<void> {
+  feedbackOpen.value = false;
+  await nextTick();
+  feedbackButton.value?.focus();
 }
 
 const tutorialEntryRef = ref<HTMLButtonElement | null>(null);
@@ -845,8 +855,7 @@ function trapLeaveFocus(event: KeyboardEvent): void {
 </script>
 
 <style scoped>
-.repository-link { display: flex; align-items: center; justify-content: center; min-height: 44px; padding: 8px 12px; color: var(--ui-accent-text); text-underline-offset: 3px; }
-.repository-link:focus-visible { outline: 2px solid currentColor; outline-offset: -2px; border-radius: 8px; }
+.feedback-link { justify-self: center; min-height: 44px; }
 .lobby {
   --lobby-control-height: 44px;
   --lobby-control-font: 14px;
@@ -1989,7 +1998,6 @@ function trapLeaveFocus(event: KeyboardEvent): void {
 :global(html[data-skin="puxian-house"] .mode-selection .practice-card) { --ui-success-text: #245b43; }
 :global(html[data-skin="puxian-house"] .mode-selection .mode-share-card) { background-color: #f6e7ce; }
 :global(html[data-skin="puxian-house"] .mode-selection .guest-profile-summary) { background: #f6e7ce; }
-:global(html[data-skin="puxian-house"] .mode-selection .repository-link) { color: #f6dfb8; }
 :global(html[data-skin="puxian-house"] .layout:has(.lobby.mode-selection)) { background: #e1c9a9; }
 :global(html[data-skin="puxian-house"] .lobby.mode-selection) { width: min(100%, 1120px); margin-inline: auto; }
 .mode-selection .lobby-kicker, .mode-selection .lobby-rule-tip { display: none; }

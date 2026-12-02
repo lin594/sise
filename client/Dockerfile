@@ -12,6 +12,7 @@ RUN npm install
 COPY client/ ./client/
 COPY server/tsconfig.json ./server/tsconfig.json
 COPY server/src ./server/src
+COPY docs/GAME_RULES.md ./docs/GAME_RULES.md
 WORKDIR /app/client
 EXPOSE 80
 CMD ["npm", "run", "dev", "--", "--host", "0.0.0.0", "--port", "80"]
@@ -22,6 +23,7 @@ RUN npm ci
 COPY client/ ./client/
 COPY server/tsconfig.json ./server/tsconfig.json
 COPY server/src ./server/src
+COPY docs/GAME_RULES.md ./docs/GAME_RULES.md
 WORKDIR /app/client
 ARG VITE_SERVER_URL
 ARG VITE_SERVER_HTTP_URL
