@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { CloseCode } from "@colyseus/core";
 import { FourColorGameRoom } from "../../rooms/GameRoom.js";
 import { GameState, PlayerState } from "../../schema/game-state.schema.js";
 
@@ -133,6 +134,117 @@ test("quick-match countdown snapshots pair the deadline with server time", () =>
   assert.equal(snapshot.matchStartsAt, room.state.matchStartsAt);
   assert.ok(snapshot.serverNow >= before && snapshot.serverNow <= after);
   room.clearMatchStartTimer();
+});
+
+test("settlement replay keeps accepted seats and rejects stale, duplicate or opted-out recoveries", () => {
+  const { room } = createMatchRoom();
+  for (const index of [0, 1, 2]) addHuman(room, index);
+  room.state.phase = "ended";
+  room.state.completedRounds = 1;
+  room.state.hostPlayerId = "seat_0";
+  room.state.matchReplayEndsAt = Date.now() + 30_000;
+  room.lastRoundResult = { roundNumber: 1, winnerId: "seat_0" };
+  room.nextRoundSetup = { mode: "fixed", dealerId: "seat_0" };
+  const closed: number[] = [];
+  const clientFor = (index: number): FakeClient => ({
+    sessionId: `session-seat_${index}`,
+    send: () => undefined,
+    leave: (code) => closed.push(code!),
+  });
+  room.clients = [clientFor(0), clientFor(1), clientFor(2)];
+  try {
+    room.handleAcceptSettlement(clientFor(0), { roundNumber: 0 });
+    assert.equal(room.state.players.get("seat_0").settlementAccepted, false);
+    room.handleAcceptSettlement(clientFor(0), { roundNumber: 1 });
+    const deadline = room.state.matchReplayEndsAt;
+    assert.ok(deadline <= Date.now() + 8_000);
+    room.handleAcceptSettlement(clientFor(0), { roundNumber: 1 });
+    room.handleAcceptSettlement(clientFor(1), { roundNumber: 1 });
+    assert.equal(room.state.matchReplayEndsAt, deadline);
+
+    room.finishMatchReplayChoice();
+    assert.deepEqual(closed, [4111]);
+    assert.deepEqual(room.playerOrder, ["seat_0", "seat_1"]);
+    assert.deepEqual([...room.seatByToken.keys()], ["token-seat_0", "token-seat_1"]);
+    assert.equal(room.state.phase, "waiting");
+    assert.equal(room.state.players.get("seat_0").settlementAccepted, false);
+    assert.deepEqual(room.resolveBootstrapSetup(), { mode: "fixed", dealerId: "seat_0" });
+    assert.equal(room.lastRoundResult.winnerId, "seat_0");
+
+    room.onJoin(clientFor(2), { playerToken: "token-seat_2" });
+    assert.deepEqual(closed, [4111, 4111]);
+    assert.equal(room.state.players.size, 2);
+    room.onJoin(clientFor(2), { name: "新来的牌友", playerToken: "new-token", matchOpen: true });
+    assert.equal(room.state.players.get("seat_2").name, "新来的牌友");
+
+    room.state.players.get("seat_1").connected = false;
+    room.bootstrapRound = () => { room.state.phase = "declaring"; };
+    room.attemptMatchStart();
+    assert.equal(room.state.phase, "declaring");
+    assert.equal(room.state.players.size, 4);
+    assert.equal(room.state.players.get("seat_1").isConfiguredBot, true);
+    assert.equal(room.state.players.get("seat_3").isConfiguredBot, true);
+  } finally {
+    room.clearMatchReplayTimer();
+    room.clearMatchStartTimer();
+  }
+});
+
+test("a replacement quick-match occupant doesn't inherit the departed winner's deal", () => {
+  const { room } = createMatchRoom();
+  addHuman(room, 0);
+  addHuman(room, 1);
+  room.state.phase = "waiting";
+  room.state.completedRounds = 1;
+  room.lastRoundResult = { roundNumber: 1, winnerId: "seat_0" };
+  room.nextRoundSetup = { mode: "fixed", dealerId: "seat_0" };
+  room.removeSeat("seat_0", false);
+  addHuman(room, 0);
+  assert.equal(room.lastRoundResult, null);
+  assert.equal(room.resolveBootstrapSetup().mode, "picker");
+});
+
+test("a quick-match settlement exit keeps other players and completed result intact", () => {
+  const { room } = createMatchRoom();
+  addHuman(room, 0);
+  addHuman(room, 1);
+  room.state.phase = "ended";
+  room.state.hostPlayerId = "seat_0";
+  const result = { roundNumber: 1 };
+  room.lastRoundResult = result;
+  room.onLeave({ sessionId: "session-seat_0" }, CloseCode.CONSENTED);
+  assert.equal(room.lastRoundResult, result);
+  assert.equal(room.state.phase, "ended");
+  assert.equal(room.state.hostPlayerId, "seat_1");
+  assert.equal(room.state.players.has("seat_0"), false);
+  assert.equal(room.seatByToken.has("token-seat_0"), false);
+});
+
+test("friend readiness is stored by seat and doesn't block starting with an offline player", () => {
+  const { room } = createMatchRoom();
+  room.roomId = "friend-settlement";
+  room.state.roomMode = "friends";
+  room.state.phase = "ended";
+  room.state.completedRounds = 2;
+  room.state.hostPlayerId = "seat_0";
+  room.lastRoundResult = { roundNumber: 2 };
+  for (const index of [0, 1, 2, 3]) addHuman(room, index, index !== 2);
+  const host = { sessionId: "session-seat_0" };
+  const guest = { sessionId: "session-seat_1" };
+  room.handleAcceptSettlement(host, { roundNumber: 2 });
+  room.handleAcceptSettlement(guest, { roundNumber: 1 });
+  assert.equal(room.state.players.get("seat_0").settlementAccepted, false);
+  assert.equal(room.state.players.get("seat_1").settlementAccepted, false);
+  room.handleAcceptSettlement(guest, { roundNumber: 2 });
+  const recovered = new GameState();
+  recovered.restore(room.exportRecoverySnapshot().state);
+  assert.equal(recovered.players.get("seat_1")?.settlementAccepted, true);
+  assert.equal(recovered.players.get("seat_3")?.settlementAccepted, false);
+  room.bootstrapRound = () => { room.state.phase = "declaring"; };
+  room.handleNextRound(host);
+  assert.equal(room.state.phase, "declaring");
+  assert.equal(room.state.players.get("seat_2").isBot, true);
+  assert.equal(room.state.players.get("seat_2").isConfiguredBot, false);
 });
 
 test("quick-match deadline fills standard bots and closes only matchmaking", () => {

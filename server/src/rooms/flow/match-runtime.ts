@@ -371,6 +371,7 @@ export function resetRoundPlayers(
     player.declarationStep = "fish";
     player.pendingFishGroupSizes.clear();
     player.declaredReady = false;
+    player.settlementAccepted = false;
     player.discardPile.clear();
     player.exposedArea.clear();
     player.exposedGroupSizes.clear();
@@ -517,6 +518,7 @@ export function resetToLobby(context: LobbyResetContext): void {
     player.declarationStep = "fish";
     player.pendingFishGroupSizes.clear();
     player.declaredReady = false;
+    player.settlementAccepted = false;
     if (!player.isConfiguredBot) {
       player.lobbyReady = false;
     }

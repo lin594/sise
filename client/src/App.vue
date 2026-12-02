@@ -537,15 +537,33 @@
           </template>
           <template v-else-if="state?.roomMode === 'match'">
             <button
+              v-if="matchReplaySecondsLeft"
               class="primary"
               type="button"
+              data-testid="quick-continue"
+              :disabled="!settlementReady || !connected || Boolean(quickExitPending) || settlementAcceptPending || mySettlementAccepted"
+              @click="requestSettlementAccept"
+            >{{ mySettlementAccepted ? "已选择同桌继续" : settlementAcceptPending ? "正在确认…" : "同桌继续" }}</button>
+            <button
+              :class="matchReplaySecondsLeft ? 'ghost' : 'primary'"
+              type="button"
               data-testid="quick-rematch"
-              :disabled="!settlementReady || quickRematchPending"
+              :disabled="!settlementReady || Boolean(quickExitPending)"
               @click="rematchQuickTable"
             >
-              {{ quickRematchPending ? "正在重新配桌…" : "重新配桌" }}
+              {{ quickExitPending === "rematch" ? "正在换桌…" : "换桌重配" }}
             </button>
-            <p class="host-actions-hint">只为你寻找下一桌，不会让其他牌友离开当前结算。</p>
+            <button
+              class="ghost"
+              type="button"
+              data-testid="quick-return-to-modes"
+              :disabled="!settlementReady || Boolean(quickExitPending)"
+              @click="returnQuickMatchToModes"
+            >返回玩法选择</button>
+            <p v-if="matchReplaySecondsLeft" class="host-actions-hint settlement-choice-note" data-testid="quick-replay-status">
+              <span aria-live="polite">{{ matchReplayCount ? `已有 ${matchReplayCount} 位选择继续` : "想和这桌牌友继续？" }}</span>
+              · {{ matchReplaySecondsLeft }} 秒后截止
+            </p>
           </template>
           <template v-else-if="state?.roomMode === 'practice'">
             <button
@@ -610,11 +628,24 @@
               aria-live="polite"
             >整桌请求已发送，请稍候</p>
           </template>
-          <p v-else class="host-actions-hint" data-testid="settlement-waiting-host" role="status">等待房主开始同桌下一局</p>
+          <template v-else>
+            <button
+              v-if="!mySettlementAccepted"
+              type="button"
+              class="primary"
+              data-testid="settlement-mark-read"
+              :disabled="!settlementReady || !connected || settlementAcceptPending"
+              @click="requestSettlementAccept"
+            >{{ settlementAcceptPending ? "正在确认…" : "我看完了" }}</button>
+            <p class="host-actions-hint" data-testid="settlement-waiting-host" role="status">{{ mySettlementAccepted ? "已看完 · 等待房主开局" : "等待房主开始同桌下一局" }}</p>
+          </template>
           <div v-if="state?.roomMode === 'friends'" class="settlement-friend-tools">
             <button class="ghost" type="button" data-testid="settlement-invite" :disabled="inviteActionPending !== null" @click="shareInviteLink()">邀请牌友</button>
             <button class="ghost" type="button" data-testid="settlement-exit" @click="gameToolsRef?.requestExit()">离开房间</button>
-            <small>新牌友需等房主返回大厅后选座。</small>
+            <small>
+              <span v-if="settlementReady" data-testid="friend-settlement-progress" role="status">已看完 {{ settlementReadCount }}/{{ players.length }} · </span>
+              新牌友需等房主返回大厅后选座
+            </small>
           </div>
         </div>
       </div>
@@ -639,7 +670,7 @@
       >
         <div class="table-return-symbol next-round" aria-hidden="true">续</div>
         <h2 id="next-round-title">现在开始下一局？</h2>
-        <p id="next-round-description">其他牌友会立即离开本局结算并进入下一局。请先确认大家都已经看完分数。</p>
+        <p id="next-round-description">{{ friendsStillReading.map((player) => player.name).join("、") }}{{ friendsStillReading.length ? "还在看结算。" : "" }}其他牌友会立即离开本局结算并进入下一局。</p>
         <div class="table-return-actions">
           <button ref="nextRoundCancelRef" type="button" data-testid="cancel-next-round" @click="cancelNextRound">继续看结算</button>
           <button class="primary" type="button" data-testid="confirm-next-round" @click="confirmNextRound">确认开始下一局</button>
@@ -849,6 +880,7 @@ const {
   declareKongs,
   startGame,
   nextRound,
+  acceptSettlement,
   returnLobby,
   dissolveRoom,
   setScoringMode,
@@ -1245,7 +1277,13 @@ const {
   returnLobbyDialogRef,
   returnLobbyCancelRef,
   settlementTransitionPending,
-  quickRematchPending,
+  quickExitPending,
+  mySettlementAccepted,
+  friendsStillReading,
+  settlementReadCount,
+  settlementAcceptPending,
+  matchReplayCount,
+  matchReplaySecondsLeft,
   endPanelTitle,
   derivedWinnerId,
   participantDisplayName,
@@ -1273,7 +1311,9 @@ const {
   showEndPanel,
   clearSettlementTransitionPending,
   requestNextRound,
+  requestSettlementAccept,
   rematchQuickTable,
+  returnQuickMatchToModes,
   returnPracticeToModeSelection,
   cancelNextRound,
   confirmNextRound,
@@ -1282,7 +1322,7 @@ const {
   cancelReturnLobby,
   confirmReturnLobby,
   trapReturnLobbyFocus
-} = useSettlement({ state, huResult, roundResult, players, mySeatId, activeRoomId, nextRound, returnLobby, connect, leaveRoom, joinError, isEnded, isHost, resolvedOwnCardMode: settlementOwnCardMode, resolvedTableCardMode: settlementTableCardMode, entryName, globalError, enteredFrontLobby, handleLeaveRoom: () => handleLeaveRoom(), generateRandomNickname, cardLabel });
+} = useSettlement({ state, huResult, roundResult, players, mySeatId, activeRoomId, nextRound, acceptSettlement, returnLobby, connect, connected, leaveRoom, joinError, matchClockSync, isEnded, isHost, resolvedOwnCardMode: settlementOwnCardMode, resolvedTableCardMode: settlementTableCardMode, entryName, globalError, enteredFrontLobby, handleLeaveRoom: () => handleLeaveRoom(), generateRandomNickname, cardLabel });
 const {
   confirmingResumeAbandon,
   syncExitButtonRef,
@@ -3407,6 +3447,10 @@ html[data-skin="puxian-house"] .layout .hu-panel :is(.score-total, .round-overvi
   color: var(--ui-muted, #475569);
   font-size: 0.82rem;
   line-height: 1.45;
+}
+
+.settlement-choice-note {
+  flex-basis: 100%;
 }
 
 .hu-panel > .end-actions {

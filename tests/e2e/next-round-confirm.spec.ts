@@ -49,6 +49,7 @@ test("a friend-room host confirms before pulling other players out of settlement
     const dialog = host.getByRole("dialog", { name: "现在开始下一局？" });
     await expect(dialog).toBeVisible();
     await expect(dialog).toContainText("其他牌友会立即离开本局结算");
+    await expect(dialog).toContainText("看分牌友还在看结算");
     await expect(host.getByTestId("cancel-next-round")).toBeFocused();
     await host.keyboard.press("Shift+Tab");
     await expect(host.getByTestId("confirm-next-round")).toBeFocused();
@@ -74,8 +75,15 @@ test("a friend-room host confirms before pulling other players out of settlement
     await expect(host.getByTestId("settlement-panel")).toBeVisible();
     await expect(guest.getByTestId("settlement-panel")).toBeVisible();
 
+    await expect(host.getByTestId("friend-settlement-progress")).toContainText("已看完 3/4");
+    await guest.getByTestId("settlement-mark-read").click();
+    await expect(host.getByTestId("friend-settlement-progress")).toContainText("已看完 4/4");
+    await guest.reload();
+    await expect(guest.getByTestId("settlement-waiting-host")).toHaveText("已看完 · 等待房主开局");
+    await expect(guest.getByTestId("settlement-scroll-region")).toBeVisible();
+    await guest.screenshot({ path: testInfo.outputPath("friend-settlement-read-667x375.png") });
     await nextRoundTrigger.click();
-    await host.getByTestId("confirm-next-round").click();
+    await expect(dialog).toHaveCount(0);
     await expect(host.getByTestId("settlement-panel")).toHaveCount(0, { timeout: 20_000 });
     await expect(guest.getByTestId("settlement-panel")).toHaveCount(0, { timeout: 20_000 });
     await expect(host.getByTestId("game-board")).toBeVisible();

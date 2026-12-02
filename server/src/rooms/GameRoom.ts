@@ -114,6 +114,7 @@ interface RoomCreateOptions {
 }
 
 interface RoomJoinOptions {
+  matchOpen?: boolean;
   analyticsVisitId?: string;
   name?: string;
   playerToken?: string;
@@ -148,6 +149,10 @@ const QUICK_PHRASES_BY_ID = new Map(quickPhrases.map((phrase) => [phrase.id, phr
 export const DEFAULT_OPERATION_TIMEOUT_MS = 30_000;
 export const DEFAULT_DECLARE_TIMEOUT_MS = 45_000;
 export const DEFAULT_RECONNECT_GRACE_MS = 5_000;
+const MATCH_REPLAY_CLOSED = 4111;
+const MATCH_REPLAY_CHOICE_MS = 30_000;
+const MATCH_REPLAY_GATHER_MS = 8_000;
+const MATCH_REPLAY_FILL_MS = 4_000;
 
 export function isDebugScenarioFeatureEnabled(nodeEnv: unknown, rawFlag: unknown): boolean {
   return String(nodeEnv ?? "").trim().toLowerCase() !== "production" && String(rawFlag ?? "").trim() === "1";
@@ -235,6 +240,7 @@ export class FourColorGameRoom extends Room<{ state: GameState }> {
   private readonly huChecksBySeat = new Map<string, { total: number; valid: number }>();
   private botTimer: ReturnType<typeof setTimeout> | null = null;
   private matchStartTimer: ReturnType<typeof setTimeout> | null = null;
+  private matchReplayTimer: ReturnType<typeof setTimeout> | null = null;
   private declareTimer: ReturnType<typeof setTimeout> | null = null;
   private declareIntroTimer: ReturnType<typeof setTimeout> | null = null;
   private declareIntroStageTimers: ReturnType<typeof setTimeout>[] = [];
@@ -354,6 +360,10 @@ export class FourColorGameRoom extends Room<{ state: GameState }> {
 
     this.onMessage("next_round", (client) => {
       this.handleNextRound(client);
+    });
+
+    this.onMessage("accept_settlement", (client, payload: { roundNumber?: unknown } | undefined) => {
+      this.handleAcceptSettlement(client, payload);
     });
 
     this.onMessage("return_lobby", (client) => {
@@ -516,6 +526,12 @@ export class FourColorGameRoom extends Room<{ state: GameState }> {
       return;
     }
 
+    if (this.state.roomMode === "match" && this.state.completedRounds > 0 && options?.matchOpen !== true) {
+      client.leave(MATCH_REPLAY_CLOSED);
+      this.scheduleRoomIdleIfEmpty();
+      return;
+    }
+
     if (this.state.phase !== "waiting") {
       client.send("join_error", { message: "游戏已开始，当前仅支持重连玩家进入。" });
       client.leave(4100);
@@ -621,6 +637,15 @@ export class FourColorGameRoom extends Room<{ state: GameState }> {
       this.broadcastAvailableActions();
       return;
     }
+    if (consentedLeave && this.state.roomMode === "match" && this.state.phase === "ended") {
+      // Keep the immutable result for anyone still reviewing. A deliberate
+      // exit only drops this player's seat and recovery credential.
+      this.removeSeat(seatId, false);
+      if (this.state.hostPlayerId === seatId) this.transferHostToLowestOnlineHuman();
+      this.broadcastAvailableActions();
+      this.scheduleRoomIdleIfEmpty();
+      return;
+    }
     if (this.state.phase === "waiting") {
       if (consentedLeave) {
         const wasHost = this.state.hostPlayerId === seatId;
@@ -682,6 +707,7 @@ export class FourColorGameRoom extends Room<{ state: GameState }> {
     this.clearCollectiveTimer();
     this.clearRoomIdleTimer();
     this.clearMatchStartTimer();
+    this.clearMatchReplayTimer();
     for (const timer of this.seatDisconnectTimers.values()) {
       clearTimeout(timer);
     }
@@ -867,7 +893,7 @@ export class FourColorGameRoom extends Room<{ state: GameState }> {
     const recoveredIdleExpiresAt = this.roomIdleExpiresAt;
     this.roomIdleTimer = null;
     this.scheduleRoomIdleIfEmpty(recoveredIdleExpiresAt > 0 ? recoveredIdleExpiresAt : undefined);
-    this.state.matchStartsAt = 0;
+    if (!this.isMatchReplayLobby()) this.state.matchStartsAt = 0;
     this.state.declareEndsAt = 0;
     this.state.responseEndsAt = 0;
 
@@ -885,6 +911,8 @@ export class FourColorGameRoom extends Room<{ state: GameState }> {
 
     if (this.state.phase === "waiting") {
       this.onMatchRosterChanged();
+    } else if (this.state.phase === "ended" && this.state.matchReplayEndsAt > 0) {
+      this.scheduleMatchReplay(this.state.matchReplayEndsAt);
     } else if (this.state.phase === "declaring") {
       this.startDeclaringPhase();
     } else if (this.state.phase === "playing") {
@@ -961,7 +989,7 @@ export class FourColorGameRoom extends Room<{ state: GameState }> {
    */
   private handleNextRound(client: Client): void {
     if (this.state.roomMode === "match") {
-      this.sendLobbyError(client, "individual_rematch", "快速配桌结束后，请点击“再来一局”重新配桌。");
+      this.sendLobbyError(client, "individual_rematch", "快速配桌结束后，请选择“同桌继续”或“换桌重配”。");
       return;
     }
     const seatId = this.seatBySession.get(client.sessionId);
@@ -969,15 +997,37 @@ export class FourColorGameRoom extends Room<{ state: GameState }> {
       return;
     }
     if (this.state.roomMode === "friends") {
-      const problem = this.friendRoomStartProblem();
-      if (problem) {
-        this.sendLobbyError(client, "cannot_start", problem);
-        return;
+      // A completed friend round already has four seats. An offline
+      // player's computer covers the new hand until the player reconnects.
+      for (const [playerId, player] of this.state.players) {
+        if (!player.isConfiguredBot && !player.connected) {
+          this.clearTakeoverTimer(playerId);
+          player.isBot = true;
+          this.botIds.add(playerId);
+        }
       }
     } else {
       this.ensureBotSeatsForStart();
     }
     this.bootstrapRound();
+  }
+
+  private handleAcceptSettlement(client: Client, payload: { roundNumber?: unknown } | undefined): void {
+    const seatId = this.seatBySession.get(client.sessionId);
+    const player = seatId ? this.state.players.get(seatId) : undefined;
+    if (this.state.phase !== "ended" || !this.lastRoundResult ||
+        payload?.roundNumber !== this.state.completedRounds ||
+        !player?.connected || player.isConfiguredBot || player.settlementAccepted) return;
+
+    if (this.state.roomMode === "match") {
+      const now = Date.now();
+      if (this.state.matchReplayEndsAt <= now) return;
+      this.scheduleMatchReplay(Math.min(this.state.matchReplayEndsAt, now + MATCH_REPLAY_GATHER_MS));
+    } else if (this.state.roomMode !== "friends" || seatId === this.state.hostPlayerId) {
+      return;
+    }
+    player.settlementAccepted = true;
+    this.broadcastAvailableActions();
   }
 
   /**
@@ -1377,6 +1427,10 @@ export class FourColorGameRoom extends Room<{ state: GameState }> {
   }
 
   private removeSeat(seatId: string, notifyClient: boolean): void {
+    if (this.isMatchReplayLobby()) {
+      if (this.lastRoundResult?.winnerId === seatId) this.lastRoundResult = null;
+      if (this.nextRoundSetup?.mode === "fixed" && this.nextRoundSetup.dealerId === seatId) this.nextRoundSetup = null;
+    }
     this.clearSeatReleaseTimer(seatId);
     this.clearTakeoverTimer(seatId);
     const sessionIds = [...this.seatBySession.entries()]
@@ -1579,6 +1633,53 @@ export class FourColorGameRoom extends Room<{ state: GameState }> {
     );
   }
 
+  private isMatchReplayLobby(): boolean {
+    return this.state.roomMode === "match" && this.state.phase === "waiting" && this.state.completedRounds > 0;
+  }
+
+  private clearMatchReplayTimer(): void {
+    if (this.matchReplayTimer) clearTimeout(this.matchReplayTimer);
+    this.matchReplayTimer = null;
+  }
+
+  private scheduleMatchReplay(deadline: number): void {
+    this.clearMatchReplayTimer();
+    this.state.matchReplayEndsAt = deadline;
+    this.matchReplayTimer = setTimeout(() => this.finishMatchReplayChoice(), Math.max(0, deadline - Date.now()));
+  }
+
+  private finishMatchReplayChoice(): void {
+    this.clearMatchReplayTimer();
+    this.state.matchReplayEndsAt = 0;
+    if (this.state.roomMode !== "match" || this.state.phase !== "ended") return;
+    const retainedSeatIds = new Set(
+      [...this.state.players.values()]
+        .filter((player) => !player.isConfiguredBot && player.connected && player.settlementAccepted)
+        .map((player) => player.clientId),
+    );
+    if (!retainedSeatIds.size) {
+      this.broadcastAvailableActions();
+      return;
+    }
+    for (const client of this.clients.slice()) {
+      const seatId = this.seatBySession.get(client.sessionId);
+      if (seatId && !retainedSeatIds.has(seatId)) {
+        client.send("match_settlement_closed");
+        client.leave(MATCH_REPLAY_CLOSED);
+      }
+    }
+    for (const seatId of this.playerOrder) {
+      if (!retainedSeatIds.has(seatId)) this.removeSeat(seatId, false);
+    }
+    if (!retainedSeatIds.has(this.state.hostPlayerId)) this.transferHostToLowestOnlineHuman();
+    // A continuing small-hu winner keeps the deal. If that player leaves,
+    // an incoming occupant of the same seat must not inherit the win.
+    if (this.lastRoundResult?.winnerId && !retainedSeatIds.has(this.lastRoundResult.winnerId)) this.lastRoundResult = null;
+    if (this.nextRoundSetup?.mode === "fixed" && !retainedSeatIds.has(this.nextRoundSetup.dealerId)) this.nextRoundSetup = null;
+    this.backToLobby();
+    this.onMatchRosterChanged();
+  }
+
   private updateMatchOpen(matchOpen: boolean): void {
     void this.setMetadata({
       phase: this.state.phase,
@@ -1637,17 +1738,29 @@ export class FourColorGameRoom extends Room<{ state: GameState }> {
     // A refresh must not restart the visible countdown. Keep its authoritative
     // deadline while a reserved seat is offline; when that seat reconnects (or
     // expires), the same deadline is resumed and an elapsed one starts at once.
-    if (hasDisconnectedHuman) {
+    const replayLobby = this.isMatchReplayLobby();
+    if (hasDisconnectedHuman && !replayLobby) {
       return;
     }
     const roomIsFull = this.state.players.size >= this.targetSeats;
-    this.scheduleMatchStart(roomIsFull ? this.matchFullStartMs : this.matchWaitMs);
+    this.scheduleMatchStart(roomIsFull && !hasDisconnectedHuman ? this.matchFullStartMs
+      : replayLobby ? MATCH_REPLAY_FILL_MS : this.matchWaitMs);
     // Pair the absolute deadline with a fresh server clock sample. Client
     // device clocks are not guaranteed to match the host that runs this room.
     this.broadcastAvailableActions();
   }
 
   private attemptMatchStart(): void {
+    if (this.isMatchReplayLobby()) {
+      // The short replay fill deadline also releases disconnected reserves, so
+      // one player closing the page cannot make the others wait a minute.
+      for (const seatId of this.playerOrder) {
+        const player = this.state.players.get(seatId);
+        if (player && !player.isConfiguredBot && !player.connected) this.removeSeat(seatId, false);
+      }
+      if (!this.state.players.get(this.state.hostPlayerId)?.connected) this.transferHostToLowestOnlineHuman();
+      if (this.connectedMatchHumanCount() === 0) this.clearMatchStartTimer();
+    }
     if (
       this.state.roomMode !== "match" ||
       this.state.phase !== "waiting" ||
@@ -1970,6 +2083,7 @@ export class FourColorGameRoom extends Room<{ state: GameState }> {
     this.clearDeclareTimer();
     this.clearDeclareIntroTimer();
     this.state.phase = "declaring";
+    this.state.matchReplayEndsAt = 0;
     this.deck = this.gameSession.createShuffledDeck();
     this.publicGeneralPool = [];
     this.dealerCard = null;
@@ -3434,7 +3548,7 @@ export class FourColorGameRoom extends Room<{ state: GameState }> {
         this.publicGeneralPool = [];
         this.dealerCard = null;
         this.dealerPickerId = null;
-        this.nextRoundSetup = null;
+        if (this.state.roomMode !== "match") this.nextRoundSetup = null;
         this.state.previousWinnerId = "";
         this.state.previousWinnerName = "";
         this.state.previousHuType = "";
@@ -3514,6 +3628,9 @@ export class FourColorGameRoom extends Room<{ state: GameState }> {
               scoringMode: this.state.scoringMode,
               roundNumber: this.state.completedRounds,
             };
+            if (this.state.roomMode === "match" && this.analyticsHumanCount() >= 2) {
+              this.scheduleMatchReplay(Date.now() + MATCH_REPLAY_CHOICE_MS);
+            }
             this.recordProductRound("round_complete", this.state.completedRounds);
             if (this.tutorial) this.tutorial.step = winnerId === this.tutorial.seatId ? "complete" : "retry";
             if (!this.tutorial) recordActiveGuestRoundResults(
@@ -3723,6 +3840,7 @@ export class FourColorGameRoom extends Room<{ state: GameState }> {
       phase: this.state.phase,
       serverNow: Date.now(),
       matchStartsAt: this.state.matchStartsAt,
+      matchReplayEndsAt: this.state.matchReplayEndsAt,
       hostPlayerId: this.state.hostPlayerId,
       dealerId: this.state.dealerId,
       dealerPickerId: this.state.dealerPickerId,
@@ -3772,6 +3890,7 @@ export class FourColorGameRoom extends Room<{ state: GameState }> {
           pendingFishGroupSizes: Array.from(player.pendingFishGroupSizes),
           declaredReady: player.declaredReady,
           lobbyReady: player.lobbyReady,
+          settlementAccepted: player.settlementAccepted,
           isBot: player.isBot,
           isAutoPlay: player.isAutoPlay,
           isConfiguredBot: player.isConfiguredBot,

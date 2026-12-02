@@ -2124,8 +2124,10 @@ const dealerCeremonyCard = computed<Card | null>(() => {
 });
 
 const previousRoundSummary = computed(() => {
-  if (!props.state?.previousWinnerId) return Number(props.state?.completedRounds ?? 0) > 0 && props.state?.dealerPickerId
-    ? "上局流局，由原庄对家翻牌定庄" : "";
+  if (!props.state?.previousWinnerId) {
+    if (!props.state?.completedRounds || !props.state.dealerPickerId) return "";
+    return props.state.roomMode === "match" ? "同桌续局，翻牌定庄" : "上局流局，由原庄对家翻牌定庄";
+  }
   const name = props.state.previousWinnerName || props.players.find(player => player.clientId === props.state?.previousWinnerId)?.name || "牌友";
   const result = props.state.previousHuType === "big" ? `上局${name}大胡`
     : props.state.previousHuType === "small" ? `上局${name}小胡` : `上局赢家：${name}`;

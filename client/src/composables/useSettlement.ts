@@ -1,4 +1,4 @@
-import { computed, nextTick, ref, watch, type Ref } from "vue";
+import { computed, nextTick, onUnmounted, ref, watch, type Ref } from "vue";
 import type { Card, RenderedCardMode, RoundResultPlayer } from "@/types/game";
 import type { useRoom } from "./useRoom";
 import { getCardLabelText } from "@/utils/cardText";
@@ -13,7 +13,7 @@ type SettlementGroupBlock = {
   tone: "meld" | "fish" | "public" | "strong";
 };
 
-type SettlementOptions = Pick<Room, "state" | "huResult" | "roundResult" | "players" | "mySeatId" | "activeRoomId" | "nextRound" | "returnLobby" | "connect" | "leaveRoom" | "joinError"> & {
+type SettlementOptions = Pick<Room, "state" | "huResult" | "roundResult" | "players" | "mySeatId" | "activeRoomId" | "nextRound" | "acceptSettlement" | "returnLobby" | "connect" | "connected" | "leaveRoom" | "joinError" | "matchClockSync"> & {
   isEnded: Readonly<Ref<boolean>>;
   isHost: Readonly<Ref<boolean>>;
   resolvedOwnCardMode: Readonly<Ref<RenderedCardMode>>;
@@ -27,7 +27,7 @@ type SettlementOptions = Pick<Room, "state" | "huResult" | "roundResult" | "play
 };
 
 /** Public settlement presentation and receipt-locked transitions; scoring stays server-owned. */
-export function useSettlement({ state, huResult, roundResult, players, mySeatId, activeRoomId, nextRound, returnLobby, connect, leaveRoom, joinError, isEnded, isHost, resolvedOwnCardMode, resolvedTableCardMode, entryName, globalError, enteredFrontLobby, handleLeaveRoom, generateRandomNickname, cardLabel }: SettlementOptions) {
+export function useSettlement({ state, huResult, roundResult, players, mySeatId, activeRoomId, nextRound, acceptSettlement, returnLobby, connect, connected, leaveRoom, joinError, matchClockSync, isEnded, isHost, resolvedOwnCardMode, resolvedTableCardMode, entryName, globalError, enteredFrontLobby, handleLeaveRoom, generateRandomNickname, cardLabel }: SettlementOptions) {
   const settlementPanelRef = ref<HTMLElement | null>(null);
   const confirmingNextRound = ref(false);
   const nextRoundTriggerRef = ref<HTMLButtonElement | null>(null);
@@ -40,7 +40,9 @@ export function useSettlement({ state, huResult, roundResult, players, mySeatId,
   type SettlementTransition = "next_round" | "return_lobby";
   const settlementTransitionPending = ref<SettlementTransition | null>(null);
   let settlementTransitionReceiptTimer: number | null = null;
-  const quickRematchPending = ref(false);
+  const quickExitPending = ref<"rematch" | "return" | null>(null);
+  const settlementAcceptPending = ref(false);
+  let settlementAcceptTimer: number | undefined;
   const endPanelTitle = computed(() => {
     if (derivedWinnerId.value) {
       return "胡牌结算";
@@ -507,9 +509,60 @@ export function useSettlement({ state, huResult, roundResult, players, mySeatId,
     },
     { immediate: true },
   );
-  const hasOtherHumanAtSettlement = computed(() =>
-    players.value.some((player) => player.clientId !== mySeatId.value && !player.isConfiguredBot),
+  const mySettlementAccepted = computed(() =>
+    Boolean(players.value.find((player) => player.clientId === mySeatId.value)?.settlementAccepted),
   );
+  const friendsStillReading = computed(() => players.value.filter((player) =>
+    player.connected && !player.isConfiguredBot && !player.settlementAccepted &&
+    player.clientId !== state.value?.hostPlayerId,
+  ));
+  const settlementReadCount = computed(() => players.value.filter((player) =>
+    player.isConfiguredBot || player.settlementAccepted || player.clientId === state.value?.hostPlayerId,
+  ).length);
+  const matchReplayCount = computed(() => players.value.filter((player) =>
+    player.connected && !player.isConfiguredBot && player.settlementAccepted,
+  ).length);
+  const matchReplayNow = ref(Date.now());
+  const matchReplaySecondsLeft = computed(() => {
+    const deadline = state.value?.matchReplayEndsAt ?? 0;
+    return deadline ? Math.max(0, Math.ceil((deadline - matchReplayNow.value - matchClockSync.value.offsetMs) / 1000)) : 0;
+  });
+  watch(() => state.value?.matchReplayEndsAt, (deadline, _previous, onCleanup) => {
+    matchReplayNow.value = Date.now();
+    if (!deadline) return;
+    const interval = window.setInterval(() => {
+      matchReplayNow.value = Date.now();
+      if (!matchReplaySecondsLeft.value) window.clearInterval(interval);
+    }, 250);
+    onCleanup(() => window.clearInterval(interval));
+  });
+
+  function clearSettlementAcceptPending() {
+    window.clearTimeout(settlementAcceptTimer);
+    settlementAcceptTimer = undefined;
+    settlementAcceptPending.value = false;
+  }
+
+  watch([isEnded, mySettlementAccepted], clearSettlementAcceptPending);
+  onUnmounted(clearSettlementAcceptPending);
+
+  function requestSettlementAccept() {
+    const current = state.value;
+    if (!settlementReady.value || !isEnded.value || !connected.value ||
+        !current ||
+        !mySeatId.value || mySettlementAccepted.value || settlementAcceptPending.value || quickExitPending.value ||
+        (current.roomMode === "match" && !matchReplaySecondsLeft.value)) return;
+    globalError.value = "";
+    if (!acceptSettlement(current.completedRounds)) {
+      globalError.value = "网络未连接，请稍后重试。";
+      return;
+    }
+    if (current.roomMode === "match") {
+      trackProductEvent("play_again", { id: `${activeRoomId.value}_${current.completedRounds}`, mode: "match" });
+    }
+    settlementAcceptPending.value = true;
+    settlementAcceptTimer = window.setTimeout(clearSettlementAcceptPending, 3_000);
+  }
 
   function clearSettlementTransitionPending(): void {
     settlementTransitionPending.value = null;
@@ -560,7 +613,7 @@ export function useSettlement({ state, huResult, roundResult, players, mySeatId,
     if (!settlementReady.value || !isHost.value || settlementTransitionPending.value !== null) {
       return;
     }
-    if (state.value?.roomMode !== "friends" || !hasOtherHumanAtSettlement.value) {
+    if (state.value?.roomMode !== "friends" || !friendsStillReading.value.length) {
       submitSettlementTransition("next_round");
       return;
     }
@@ -570,12 +623,12 @@ export function useSettlement({ state, huResult, roundResult, players, mySeatId,
   }
 
   async function rematchQuickTable(): Promise<void> {
-    if (!settlementReady.value || state.value?.roomMode !== "match" || quickRematchPending.value) {
+    if (!settlementReady.value || state.value?.roomMode !== "match" || quickExitPending.value) {
       return;
     }
     trackProductEvent("play_again", { id: `${activeRoomId.value}_${state.value?.completedRounds}`, mode: "match" });
     beginProductMode("match");
-    quickRematchPending.value = true;
+    quickExitPending.value = "rematch";
     globalError.value = "";
     const nickname = entryName.value.trim().slice(0, 16) || generateRandomNickname();
     try {
@@ -589,9 +642,23 @@ export function useSettlement({ state, huResult, roundResult, players, mySeatId,
         throw new Error(joinError.value || "暂时无法重新配桌，请稍后再试。");
       }
     } catch (error) {
+      enteredFrontLobby.value = true;
       globalError.value = error instanceof Error ? error.message : "暂时无法重新配桌，请稍后再试。";
     } finally {
-      quickRematchPending.value = false;
+      quickExitPending.value = null;
+    }
+  }
+
+  async function returnQuickMatchToModes(): Promise<void> {
+    if (!settlementReady.value || state.value?.roomMode !== "match" || quickExitPending.value) return;
+    quickExitPending.value = "return";
+    try {
+      await handleLeaveRoom();
+      enteredFrontLobby.value = true;
+      await nextTick();
+      document.querySelector<HTMLButtonElement>("[data-testid='mode-quick_match']")?.focus();
+    } finally {
+      quickExitPending.value = null;
     }
   }
 
@@ -698,7 +765,13 @@ export function useSettlement({ state, huResult, roundResult, players, mySeatId,
     returnLobbyDialogRef,
     returnLobbyCancelRef,
     settlementTransitionPending,
-    quickRematchPending,
+    quickExitPending,
+    mySettlementAccepted,
+    friendsStillReading,
+    settlementReadCount,
+    settlementAcceptPending,
+    matchReplayCount,
+    matchReplaySecondsLeft,
     endPanelTitle,
     derivedWinnerId,
     participantDisplayName,
@@ -726,7 +799,9 @@ export function useSettlement({ state, huResult, roundResult, players, mySeatId,
     showEndPanel,
     clearSettlementTransitionPending,
     requestNextRound,
+    requestSettlementAccept,
     rematchQuickTable,
+    returnQuickMatchToModes,
     returnPracticeToModeSelection,
     cancelNextRound,
     confirmNextRound,

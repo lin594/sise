@@ -73,6 +73,7 @@ export interface PlayerState {
   pendingFishGroupSizes: number[];
   declaredReady: boolean;
   lobbyReady: boolean;
+  settlementAccepted?: boolean;
   isBot: boolean;
   isAutoPlay: boolean;
   isConfiguredBot: boolean;
@@ -97,6 +98,7 @@ export interface RoomStateSnapshot {
   phase: string;
   serverNow?: number;
   matchStartsAt: number;
+  matchReplayEndsAt?: number;
   hostPlayerId: string;
   dealerId: string;
   dealerPickerId?: string;
