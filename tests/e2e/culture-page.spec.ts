@@ -28,3 +28,16 @@ for (const viewport of [{width:568,height:320},{width:375,height:667},{width:102
   await page.getByTestId('mode-practice_bots').click();
   await expect(page.getByTestId('game-control-header')).toBeVisible();
 });
+
+test("complete rules render on site without a connection to GitHub", async ({ page }) => {
+  await page.route("https://github.com/**", route => route.abort());
+  await page.setViewportSize({ width: 375, height: 667 });
+  await page.goto("/culture.html");
+  await page.getByRole("link", { name: "查看完整玩法" }).click();
+  await expect(page).toHaveURL(/\/rules\.html$/);
+  await expect(page.getByRole("heading", { name: "游戏规则", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "6. 声明与结算" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "7. 版本与恢复" })).toBeVisible();
+  await expect(page.getByRole("table")).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+});

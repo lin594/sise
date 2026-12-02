@@ -2,7 +2,7 @@ import { emitProductEvent } from "../analytics/runtime.js";
 
 
 import { createTutorialDeal, advanceTutorial, type TutorialProgress } from "./tutorial.js";
-import type { TutorialTrack } from "../game-core/tutorial.js";
+import { tutorialStepNumber, type TutorialTrack } from "../game-core/tutorial.js";
 import { countHiddenKans } from "../rules/declared-kans.js";
 import {
   buildVisibleRemainingByFace,
@@ -443,6 +443,7 @@ export class FourColorGameRoom extends Room<{ state: GameState }> {
     this.onMessage("tutorial_next", (client) => {
       if (this.tutorial?.seatId !== this.seatBySession.get(client.sessionId) || this.tutorial?.step !== "intro") return;
       this.tutorial.step = "grab";
+      this.recordTutorialStep();
       this.broadcastAvailableActions();
     });
     this.onMessage("tutorial_restart", (client) => {
@@ -1909,7 +1910,9 @@ export class FourColorGameRoom extends Room<{ state: GameState }> {
    */
   private advanceTutorialAfterAction(client: Client, action: string, cardId?: string): void {
     if (!this.tutorialActionAccepted || !this.tutorial || this.tutorial.seatId !== this.seatBySession.get(client.sessionId)) return;
-    this.tutorial.step = advanceTutorial(this.tutorial.step, action, cardId);
+    const previousStep = this.tutorial.step;
+    this.tutorial.step = advanceTutorial(previousStep, action, cardId);
+    if (this.tutorial.step !== previousStep) this.recordTutorialStep();
     this.broadcastAvailableActions();
   }
 
@@ -1921,6 +1924,7 @@ export class FourColorGameRoom extends Room<{ state: GameState }> {
     this.responseDecisionWindowId += 1;
     this.tutorial.seatId = learner;
     this.tutorial.step = "intro";
+    this.recordTutorialStep();
     const deal = createTutorialDeal();
     this.deck = deal.deck;
     this.playerHands.set(learner, deal.hand);
@@ -1962,6 +1966,29 @@ export class FourColorGameRoom extends Room<{ state: GameState }> {
       if (this.state.players.get(seat)?.isConfiguredBot) continue;
       emitProductEvent({ name, id: round, visitId: round, mode: this.tutorial ? "tutorial" : this.state.roomMode, humans: this.analyticsHumanCount() }, token);
     }
+  }
+
+  private recordTutorialStep(): void {
+    if (!this.tutorial) return;
+    const step = tutorialStepNumber(this.tutorial.step);
+    if (step === 0) return;
+    const token = this.profileTokenBySeat.get(this.tutorial.seatId);
+    if (token) emitProductEvent({
+      name: "tutorial_step", id: this.roomId, visitId: this.roomId, mode: "tutorial", tutorialStep: step,
+    }, token);
+  }
+
+  private recordDeclarationResult(seatId: string, outcome: "ready" | "failed"): void {
+    const mode = this.state.roomMode;
+    if ((mode !== "match" && mode !== "friends") || this.state.declareEndsAt <= 0) return;
+    const player = this.state.players.get(seatId);
+    const stage = player?.declarationStep;
+    if (player?.isConfiguredBot || player?.isAutoPlay || (stage !== "fish" && stage !== "kong")) return;
+    const token = this.profileTokenBySeat.get(seatId);
+    if (token) emitProductEvent({
+      name: "declaration_result", id: `${this.roomId}_${this.state.completedRounds + 1}_${seatId}`,
+      mode, declarationStage: stage, outcome,
+    }, token);
   }
 
   private bootstrapRound(): void {
@@ -2059,7 +2086,7 @@ export class FourColorGameRoom extends Room<{ state: GameState }> {
     for (const seatId of this.playerOrder) {
       const hand = this.playerHands.get(seatId) ?? [];
       if (this.gameSession.buildDefaultDeclarationPayload(hand).fishCardIds.length === 0) {
-        this.submitFishDeclaration(seatId, { fishCardIds: [] });
+        this.submitFishDeclaration(seatId, { fishCardIds: [] }, true);
         if (this.state.phase !== "declaring") return;
       }
     }
@@ -2094,7 +2121,10 @@ export class FourColorGameRoom extends Room<{ state: GameState }> {
       runDeclaringTimeoutFlow({
         playerOrder: this.playerOrder,
         getPlayer: (seatId) => this.state.players.get(seatId),
-        submitDeclaration: (seatId, force) => this.submitDefaultDeclaration(seatId, force),
+        submitDeclaration: (seatId, force) => {
+          this.recordDeclarationResult(seatId, "failed");
+          this.submitDefaultDeclaration(seatId, force);
+        },
         allReady: () => this.areAllDeclarationsReady(),
         finishDeclaringPhase: () => this.finishDeclaringPhase(),
       });
@@ -2318,6 +2348,7 @@ export class FourColorGameRoom extends Room<{ state: GameState }> {
     this.pendingFishDeclarations.set(seatId, selection.selectedCards.map((card) => ({ ...card })));
     player.pendingFishGroupSizes.clear();
     for (const size of selection.fishGroupSizes) player.pendingFishGroupSizes.push(size);
+    if (!force) this.recordDeclarationResult(seatId, "ready");
     player.declarationStep = "kong";
     this.syncAllPrivateHands();
     this.broadcastAvailableActions();
@@ -2340,6 +2371,7 @@ export class FourColorGameRoom extends Room<{ state: GameState }> {
       this.rejectDeclaration(seatId, "声明坎数超过当前手牌可声明数量");
       return;
     }
+    if (!force) this.recordDeclarationResult(seatId, "ready");
     player.declaredKongs = force ? maximum : requested;
     player.declarationStep = "done";
     player.declaredReady = true;

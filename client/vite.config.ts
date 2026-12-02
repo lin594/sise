@@ -2,6 +2,7 @@ import { defineConfig, loadEnv } from "vite";
 import vue from "@vitejs/plugin-vue";
 import { VitePWA } from "vite-plugin-pwa";
 import { fileURLToPath, URL } from "node:url";
+import { rulesPage } from "./scripts/rules-page";
 
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), "");
@@ -15,6 +16,7 @@ export default defineConfig(({ mode }) => {
   return {
     plugins: [
       vue(),
+      rulesPage(),
       VitePWA({
         strategies: "generateSW",
         injectRegister: false,
@@ -25,7 +27,7 @@ export default defineConfig(({ mode }) => {
           navigateFallback: "/index.html",
           navigateFallbackDenylist: [
             /^\/invite(?:\/|$)/,
-            /^\/(?:api|health|matchmake|private-state|guest-profile|product-events|reset-room|room-id|rooms|share)(?:\/|$)/,
+            /^\/(?:api|health|matchmake|private-state|guest-profile|product-events|feedback|reset-room|room-id|rooms|share)(?:\/|$)/,
           ],
           cleanupOutdatedCaches: true,
           // injectRegister is disabled because the app registers the worker itself.

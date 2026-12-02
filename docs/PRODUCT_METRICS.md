@@ -30,6 +30,8 @@
 | reconnect_started / reconnect_success / reconnect_failed | client，一次恢复周期；success 要求新权威版本、本人座位和私有手牌同步；失败只记录明确终止，未结束的持续重试不算失败 |
 | action_rejected | server，同一决定窗口及拒绝类别去重；统计层不存拒绝原文 |
 | join_success | server，补充的入座结果事件，使加入失败率有明确分母；换座不重复记新加入 |
+| tutorial_step | server，教学达到可显示的 1–7 步，用固定整数表示。一次教学房只保留最高步骤与首次观察日，重连、重试不会增加样本 |
+| declaration_result | server，有时限的好友房或快速桌声明决策。阶段仅含 fish（亮鱼）或 kong（报暗坎），按真人座位、局号及阶段对确认和超时去重 |
 
 ## 指标口径
 
@@ -79,5 +81,9 @@ npm --prefix server run metrics -- purge --all
 ## 教学隔离
 
 统计固定 mode 枚举新增 `tutorial`（不改变普通房间 roomMode）。教学沿用 practice_start、round_start、round_complete 等事件；CLI 单独返回 tutorialCompletion 与 tutorial 耗时。教学 round_start/complete 不贡献普通 activated、first_completed、replay_started 或档案战绩，普通事件汇总不纳入 tutorial 模式。教学完成率以去重服务端完成 / 开局计算，30 天去重窗口与 90 天汇总到期不变。教学重试属于同一演练，开局事件去重；完成后新建普通房或好友房。
+
+CLI 的 `tutorialHighestStep` 按教学房首次观察日统计，输出每次教学达到的最高步骤分布。同房重试仍算一份样本，可跨日更新原观察日。有些开始的教学可能没有采集到步骤样本。步骤关联保留 30 天，日汇总保留 90 天。
+
+CLI 的 `declarationTimeouts` 按好友房、快速桌和亮鱼、报暗坎分别给出主动确认数、超时数以及超时占已观察结果的比例。鱼阶段超时而由系统一并代报暗坎时，只计亮鱼超时。无候选自动跳过、机器人、主动托管及不限时练习均不计入。两项新增指标沿用固定白名单、匿名化与有界异步写入。
 
 上下文提示新增固定客户端事件 `context_hint_shown` / `context_hint_disabled`，只汇总出现或关闭次数；不发送提示文本、手牌、概念自定义属性或错误对象。它们不改变首局激活、邀请、复玩与留存分母。
