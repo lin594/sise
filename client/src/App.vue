@@ -15,13 +15,13 @@
       'game-tools-active': showGameTools,
       'senior-mode': displayPreferences.seniorMode,
       'reduce-motion': displayPreferences.reduceMotion,
-      'show-card-color-assist': displayPreferences.showCardColorAssist,
+      'show-card-color-assist': showCardColorAssist,
     }"
     :data-table-layout="displayPreferences.tableLayout"
     :data-effective-viewport="`${effectiveWidth}x${effectiveHeight}`"
     :data-rotated-phone-portrait="isRotatedPhonePortrait ? 'true' : 'false'"
     :data-reduce-motion="displayPreferences.reduceMotion ? 'true' : 'false'"
-    :data-card-color-assist="displayPreferences.showCardColorAssist ? 'true' : 'false'"
+    :data-card-color-assist="showCardColorAssist ? 'true' : 'false'"
     :data-decision-attention="decisionAttention"
     :data-connection-state="connectionState"
     :style="{
@@ -47,6 +47,7 @@
           <h1>四色牌</h1>
           <button
             type="button"
+            ref="seniorEntryRef"
             class="senior-entry"
             data-testid="senior-mode-entry"
             :aria-pressed="displayPreferences.seniorMode"
@@ -104,6 +105,7 @@
         :decision-active="settingsDecisionActive"
         :decision-untimed="decisionTimer.untimed"
         :decision-seconds-left="settingsDecisionSecondsLeft"
+        :collective-decision-clock="collectiveDecisionClock"
         :action-logs="actionLogs"
         :players="players"
         :my-seat-id="mySeatId"
@@ -145,6 +147,11 @@
         <button class="ghost reset-btn" type="button" data-testid="open-rules" @click="openRules">查看规则</button>
       </div>
     </header>
+    <aside v-if="seniorVoiceOffer" class="senior-voice-offer" data-testid="senior-voice-offer" aria-label="语音提示">
+      <span role="status">要开启“语音提示轮到我”吗？</span>
+      <button type="button" class="ghost" @click="dismissSeniorVoiceOffer(true)">开启语音</button>
+      <button type="button" class="ghost" @click="dismissSeniorVoiceOffer(false)">暂不开启</button>
+    </aside>
     <p v-if="globalError && !showSyncingScreen" class="error global-error" role="alert">{{ globalError }}</p>
     <p
       v-else-if="globalNotice"
@@ -284,7 +291,7 @@
         :table-card-mode="resolvedTableCardMode"
         :seat-direction="displayPreferences.seatDirection"
         :reduce-motion="displayPreferences.reduceMotion"
-        :show-card-color-assist="displayPreferences.showCardColorAssist"
+        :show-card-color-assist="showCardColorAssist"
         :viewport-transformed="isRotatedPhonePortrait || hasViewportHinge"
         :viewport-transform-key="`${viewportWidth}x${viewportHeight}:${viewportLeft},${viewportTop}:${isRotatedPhonePortrait ? 'rotated' : 'native'}`"
         :quick-phrase="quickPhrase"
@@ -745,6 +752,12 @@
           </button>
         </div>
 
+        <p
+          v-else-if="collectiveDecisionClock"
+          class="rules-decision-reminder"
+          data-testid="rules-collective-countdown"
+        >全局响应 · {{ collectiveDecisionClock }}</p>
+
         <RulesGuide class="rules-content" :phase="state?.phase" />
       </div>
     </div>
@@ -785,7 +798,7 @@ import { useRoom } from "@/composables/useRoom";
 import { useEntryProfile, ENTRY_NAME_KEY } from "@/composables/useEntryProfile";
 import { isScreenWakeLockSupported, useScreenWakeLock } from "@/composables/useScreenWakeLock";
 import { useTurnAlert } from "@/composables/useTurnAlert";
-import { visibleDecisionEndsAt } from "@/utils/decisionClock";
+import { collectiveCountdownText, collectiveWaitingText, publicCollectiveCountdown } from "@/utils/decisionClock";
 import { isPrivateHandSynchronized } from "@/utils/privateHandReadiness";
 import { resolveTableLayout } from "@/utils/appearance";
 import { hasPersistentBrowserStorage, readStoredValue, writeStoredValue } from "@/utils/safeStorage";
@@ -1195,7 +1208,7 @@ const {
   viewportLeft,
   viewportTop,
 } = useResponsiveViewport(viewportGeometryBusy);
-const displayPreferences = useDisplayPreferences();
+const { displayPreferences, showCardColorAssist } = useDisplayPreferences();
 const resolvedTableLayout = ref(resolveTableLayout(displayPreferences.value.tableLayout, effectiveWidth.value, effectiveHeight.value));
 watch(() => [displayPreferences.value.tableLayout, effectiveWidth.value, effectiveHeight.value] as const, ([layout, width, height], _, onCleanup) => {
   const timer = setTimeout(() => { resolvedTableLayout.value = resolveTableLayout(layout, width, height); }, 180);
@@ -1347,20 +1360,30 @@ const settingsDecisionActive = computed(
   () => decisionAttention.value === "action" || decisionAttention.value === "discard"
     || (shouldShowDeclarePanel.value && !isDeclareSubmitted.value && mePlayer.value?.declarationStep !== "done"),
 );
+const collectiveDecisionClock = computed(() => {
+  const snapshot = state.value;
+  if (interactionPausedMessage.value || snapshot?.phase !== "playing" ||
+      snapshot.responsePhase !== "collective" || Number(snapshot.responseEndsAt) <= 0) return null;
+  const seconds = publicCollectiveCountdown(
+    Number(decisionTimer.value.endsAt || snapshot.responseEndsAt),
+    decisionTimer.value.totalMs,
+    nowMs.value + Number(snapshot.presentationClockOffsetMs ?? 0),
+  );
+  return seconds === null ? null : collectiveCountdownText(seconds);
+});
 const settingsDecisionSecondsLeft = computed(() => {
   if (!settingsDecisionActive.value || decisionTimer.value.untimed) {
     return 0;
   }
-  const endsAt = visibleDecisionEndsAt(state.value?.responsePhase ?? "", Number(decisionTimer.value.endsAt || state.value?.responseEndsAt || 0), decisionTimer.value.totalMs);
+  const endsAt = Number(decisionTimer.value.endsAt || state.value?.responseEndsAt || 0);
   return endsAt > 0 ? Math.max(0, Math.ceil((endsAt - nowMs.value) / 1000)) : 0;
 });
-const settingsDecisionTimeText = computed(() =>
-  decisionTimer.value.untimed
-    ? "练习局不限时，查看规则期间牌局仍会继续"
-    : state.value?.responsePhase === "collective" && settingsDecisionSecondsLeft.value === 0
-      ? "公共倒计时已结束，仍可响应，请尽快操作"
-      : `还剩 ${settingsDecisionSecondsLeft.value} 秒，查看规则期间计时继续`,
-);
+const settingsDecisionTimeText = computed(() => {
+  if (decisionTimer.value.untimed) return "练习局不限时，查看规则期间牌局仍会继续";
+  if (collectiveDecisionClock.value === collectiveWaitingText) return `${collectiveWaitingText}，仍可响应，请尽快操作`;
+  if (collectiveDecisionClock.value) return `全局响应 · ${collectiveDecisionClock.value}，查看规则期间计时继续`;
+  return `还剩 ${settingsDecisionSecondsLeft.value} 秒，查看规则期间计时继续`;
+});
 
 function openRules(trigger?: Event | HTMLElement): void {
   const explicitTarget = trigger instanceof HTMLElement
@@ -1584,6 +1607,27 @@ const decisionAlertKey = computed(() => {
 const turnAlertMode = computed(() => displayPreferences.value.turnAlert);
 const spokenTurnGuidanceSupported =
   typeof window.speechSynthesis !== "undefined" && typeof window.SpeechSynthesisUtterance !== "undefined";
+const seniorVoiceOffer = ref(false);
+const seniorEntryRef = ref<HTMLButtonElement | null>(null);
+const seniorVoiceOfferKey = "sise_senior_voice_offer_seen_v1";
+watch(() => displayPreferences.value.seniorMode, (enabled) => {
+  if (!enabled) {
+    seniorVoiceOffer.value = false;
+    return;
+  }
+  if (spokenTurnGuidanceSupported && !displayPreferences.value.spokenTurnGuidance && !readStoredValue(seniorVoiceOfferKey)) {
+    seniorVoiceOffer.value = true;
+    writeStoredValue(seniorVoiceOfferKey, "1");
+  }
+});
+watch(() => displayPreferences.value.spokenTurnGuidance, (enabled) => {
+  if (enabled) seniorVoiceOffer.value = false;
+});
+function dismissSeniorVoiceOffer(enable: boolean): void {
+  seniorVoiceOffer.value = false;
+  if (enable) displayPreferences.value.spokenTurnGuidance = true;
+  seniorEntryRef.value?.focus({ preventScroll: true });
+}
 const screenWakeLockSupported = isScreenWakeLockSupported();
 const spokenTurnGuidance = computed(() => !sessionAudioMuted.value && displayPreferences.value.spokenTurnGuidance);
 usePaperSounds({
@@ -2405,6 +2449,31 @@ watch(
   box-shadow: 0 5px 18px rgba(var(--ui-page-rgb, 2, 6, 23), 0.3);
   min-width: 0;
 }
+
+.senior-voice-offer {
+  position: absolute;
+  grid-area: 1 / 1 / 2 / 2;
+  z-index: 1;
+  top: calc(100% + 0.35rem);
+  left: 0.35rem;
+  max-width: calc(100% - 0.7rem);
+  padding: 0.55rem;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+  border: 1px solid var(--ui-border, #475569);
+  border-radius: 0.65rem;
+  color: var(--ui-text, #e2e8f0);
+  background: var(--ui-panel, #0f172a);
+  box-shadow: 0 5px 16px rgba(var(--ui-page-rgb, 2, 6, 23), 0.4);
+  font-size: 0.875rem;
+  font-weight: 700;
+  pointer-events: none;
+}
+
+.layout.game-tools-active .senior-voice-offer { z-index: 109; }
+.senior-voice-offer button { min-height: 44px; padding: 0.35rem 0.55rem; pointer-events: auto; }
 
 .top-brand {
   min-width: 0;

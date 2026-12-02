@@ -602,7 +602,11 @@
         <span
           v-if="showDecisionClock"
           class="fixed-clock"
-          :class="{ urgent: /^\d+秒$/.test(fixedClockText) && parseInt(fixedClockText) <= 5 }"
+          :class="{
+            urgent: /^\d+秒$/.test(fixedClockText) && parseInt(fixedClockText) <= 5,
+            waiting: fixedClockText === collectiveWaitingText,
+            'waiting-motion': fixedClockText === collectiveWaitingText && !reducedTableMotion,
+          }"
           data-testid="decision-countdown"
         >{{ fixedClockText }}</span>
       </div>
@@ -871,7 +875,7 @@ import type {
   TableTransition,
   TableLocation,
 } from "@/types/game";
-import { visibleDecisionEndsAt } from "@/utils/decisionClock";
+import { collectiveCountdownText, collectiveWaitingText, publicCollectiveCountdown } from "@/utils/decisionClock";
 import { getCardAccessibleText, getCardLabelText } from "@/utils/cardText";
 import {
   getDisplayedTurnPlayerId,
@@ -1938,13 +1942,12 @@ const latestSeatAction = computed<{ actorId: string; label: string } | null>(() 
 const publicCollectiveSeconds = computed<number | null>(() => {
   if (props.state?.phase !== "playing" || props.state?.responsePhase !== "collective" || Number(props.state?.responseEndsAt ?? 0) <= 0) return null;
   const endsAt = Number(props.decisionTimerEndsAt || props.state.responseEndsAt);
-  const visibleEnd = visibleDecisionEndsAt("collective", endsAt, Number(props.decisionTimerTotalMs ?? 0));
   const time = nowMs.value + Number(props.state.presentationClockOffsetMs ?? 0);
-  return Math.max(0, Math.min(3, Math.ceil((visibleEnd - time) / 1000)));
+  return publicCollectiveCountdown(endsAt, Number(props.decisionTimerTotalMs ?? 0), time);
 });
 const fixedClockText = computed(() => {
   if (effectiveInteractionPausedMessage.value || !['playing', 'declaring'].includes(props.state?.phase)) return '—';
-  if (publicCollectiveSeconds.value !== null) return `${publicCollectiveSeconds.value}秒`;
+  if (publicCollectiveSeconds.value !== null) return collectiveCountdownText(publicCollectiveSeconds.value);
   if (props.decisionUntimed) return '不限时';
   const deadline = Number(props.decisionTimerEndsAt ?? 0);
   const time = nowMs.value + Number(props.state?.presentationClockOffsetMs ?? 0);
@@ -2007,7 +2010,7 @@ const selectedPreviewAccessibleLabel = computed(() => {
 });
 
 const seatCountdownSeconds = computed<number | null>(() => {
-  if (publicCollectiveSeconds.value !== null) return publicCollectiveSeconds.value;
+  if (publicCollectiveSeconds.value !== null) return publicCollectiveSeconds.value || null;
   if (
     /^DEALER\s+\S+/.test(String(props.state?.lastAction ?? "")) &&
     Number(props.state?.responseEndsAt ?? 0) > nowMs.value
@@ -5771,6 +5774,21 @@ watch(() => [props.tableLayout, props.tableCardMode, props.ownCardMode, flights.
   font-weight: 850;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
+}
+
+.fixed-clock.waiting {
+  letter-spacing: -0.025em;
+  border-color: var(--ui-accent-text, #7dd3fc);
+  color: var(--ui-accent-text, #7dd3fc);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .fixed-clock.waiting-motion { animation: waiting-clock 1.6s ease-in-out infinite alternate; }
+
+  @keyframes waiting-clock {
+    from { box-shadow: inset 0 0 0 0 transparent; }
+    to { box-shadow: inset 0 0 0 2px rgba(var(--ui-accent-rgb, 125, 211, 252), 0.38); }
+  }
 }
 
 .fixed-clock.urgent {

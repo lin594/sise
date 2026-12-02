@@ -28,24 +28,11 @@ test.beforeEach(async ({ page }) => {
   });
 });
 
-test("paper contacts are opt-in, play once per public landing and honor session mute", async ({ page }) => {
+test("paper contacts are enabled on first visit, play once per public landing and honor session mute", async ({ page }) => {
   await page.goto("/?e2eDebug=1");
   await startLobbyAction(page);
   await finishDeclarationIfNeeded(page);
   const setupChi = () => page.evaluate(() => (window as SoundWindow).__siseLocalTest.setupScenario("chi_local_upper"));
-  await setupChi();
-  await page.getByTestId("action-chi").click();
-  await expect(page.getByTestId("discard-confirm")).toBeVisible();
-  expect(await contactDurations(page)).toEqual([]);
-
-  await page.getByTestId("game-settings").click();
-  await page.getByTestId("settings-category-sound").click();
-  const setting = page.getByTestId("paper-sounds");
-  await expect(setting).toHaveAttribute("aria-checked", "false");
-  await setting.click();
-  await expect(setting).toHaveAttribute("aria-checked", "true");
-  await page.keyboard.press("Escape");
-
   await setupChi();
   await page.getByTestId("action-chi").click();
   await expect.poll(() => contactDurations(page)).toEqual([140]);
@@ -71,13 +58,23 @@ test("paper contacts are opt-in, play once per public landing and honor session 
   expect(beforeMute.filter(duration => duration === 140)).toHaveLength(1);
 });
 
+test("saved paper-sound choices survive the change of default", async ({ page }) => {
+  await page.addInitScript(() => {
+    localStorage.setItem("sise_game_display_preferences_v2", JSON.stringify({ paperSounds: false }));
+  });
+  await page.goto("/");
+  await page.getByTestId("game-settings").click();
+  await page.getByTestId("settings-category-sound").click();
+  await expect(page.getByTestId("paper-sounds")).toHaveAttribute("aria-checked", "false");
+});
+
 test("the first authoritative reconnect snapshot establishes a silent sound baseline", async ({ page, context }) => {
   await page.goto("/?e2eDebug=1");
   await startLobbyAction(page);
   await finishDeclarationIfNeeded(page);
   await page.getByTestId("game-settings").click();
   await page.getByTestId("settings-category-sound").click();
-  await page.getByTestId("paper-sounds").click();
+  await expect(page.getByTestId("paper-sounds")).toHaveAttribute("aria-checked", "true");
   await page.keyboard.press("Escape");
 
   await context.setOffline(true);
