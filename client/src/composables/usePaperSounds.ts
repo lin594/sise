@@ -32,11 +32,12 @@ export function usePaperSounds(options: {
   let context: AudioContext | undefined;
   const buffers = new Map<PaperSound, AudioBuffer>();
   const timers = new Set<number>();
+  const playing = new Set<AudioBufferSourceNode>();
   let scope = "";
   let seen = 0;
 
-  function unlock() {
-    if (!options.enabled.value) return;
+  function unlock(event: Event) {
+    if (!event.isTrusted || !options.enabled.value) return;
     const Context = window.AudioContext ?? (window as Window & { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
     if (!Context) return;
     try {
@@ -53,7 +54,11 @@ export function usePaperSounds(options: {
     const source = context.createBufferSource();
     source.buffer = buffer;
     source.connect(context.destination);
-    source.onended = () => source.disconnect();
+    source.onended = () => {
+      playing.delete(source);
+      source.disconnect();
+    };
+    playing.add(source);
     source.start();
   }
 
@@ -92,8 +97,10 @@ export function usePaperSounds(options: {
     }
   }, { immediate: true });
   watch(options.enabled, enabled => {
-    if (enabled) unlock();
-    else clearPending();
+    if (enabled) return;
+    clearPending();
+    for (const source of playing) source.stop();
+    playing.clear();
   }, { flush: "sync" });
   const onVisibility = () => { if (document.hidden) clearPending(); };
   onMounted(() => {

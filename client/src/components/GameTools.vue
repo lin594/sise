@@ -301,15 +301,16 @@
           type="button"
           role="switch"
           data-testid="card-color-assist"
-          :aria-checked="props.modelValue.showCardColorAssist"
+          :aria-checked="cardColorAssist"
+          :disabled="props.modelValue.seniorMode"
           @click="setCardColorAssist(!props.modelValue.showCardColorAssist)"
         >
           <span>
             <strong>牌面辅助颜色</strong>
-            <small>在牌面上额外显示黄 / 红 / 绿 / 白 / 金</small>
+            <small>{{ props.modelValue.seniorMode ? "长辈版已启用颜色字印" : "在牌面上额外显示黄 / 红 / 绿 / 白 / 金" }}</small>
           </span>
-          <span class="switch-state" :class="{ active: props.modelValue.showCardColorAssist }">
-            {{ props.modelValue.showCardColorAssist ? "开启" : "关闭" }}
+          <span class="switch-state" :class="{ active: cardColorAssist }">
+            {{ cardColorAssist ? "开启" : "关闭" }}
           </span>
         </button>
         <button
@@ -462,6 +463,7 @@ const props = withDefaults(
     decisionActive?: boolean;
     decisionUntimed?: boolean;
     decisionSecondsLeft?: number;
+    collectiveDecisionClock?: string | null;
     actionLogs?: ParsedActionLog[];
     players?: PlayerState[];
     mySeatId?: string;
@@ -601,7 +603,9 @@ const historyButtonLabel = computed(() =>
 const decisionTimeText = computed(() =>
   props.decisionUntimed
     ? "练习局不限时，设置期间牌局仍会继续"
-    : `还剩 ${Math.max(0, Math.ceil(props.decisionSecondsLeft))} 秒，设置期间计时继续`,
+    : props.collectiveDecisionClock
+      ? `全局响应 · ${props.collectiveDecisionClock}，设置期间仍可响应`
+      : `还剩 ${Math.max(0, Math.ceil(props.decisionSecondsLeft))} 秒，设置期间计时继续`,
 );
 
 function formattedHistoryAction(log: ParsedActionLog): string {
@@ -832,6 +836,8 @@ function setKeepScreenAwake(keepScreenAwake: boolean): void {
 function setReduceMotion(reduceMotion: boolean): void {
   emit("update:modelValue", { ...props.modelValue, reduceMotion });
 }
+
+const cardColorAssist = computed(() => props.modelValue.seniorMode || props.modelValue.showCardColorAssist);
 
 function setCardColorAssist(showCardColorAssist: boolean): void {
   emit("update:modelValue", { ...props.modelValue, showCardColorAssist });

@@ -1,4 +1,4 @@
-import { onMounted, onUnmounted, ref, watch } from "vue";
+import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import type { CardDisplayMode, GameDisplayPreferences, TurnAlertMode } from "@/types/game";
 import { normalizeSkin, normalizeTableLayout } from "@/utils/appearance";
 import { readStoredValue, writeStoredValue } from "@/utils/safeStorage";
@@ -15,8 +15,8 @@ function normalizeTurnAlertMode(value: unknown): TurnAlertMode {
 }
 
 function readDisplayPreferences(): GameDisplayPreferences {
+  const stored = readStoredValue(DISPLAY_PREFERENCES_KEY);
   try {
-    const stored = readStoredValue(DISPLAY_PREFERENCES_KEY);
     if (stored) {
       const parsed = JSON.parse(stored) as Partial<GameDisplayPreferences>;
       return {
@@ -49,7 +49,7 @@ function readDisplayPreferences(): GameDisplayPreferences {
     tableCards: legacyMode === "simple" ? "large" : legacyMode === "full" ? "long" : "adaptive",
     seatDirection: "counterclockwise",
     turnAlert: "sound-vibration",
-    paperSounds: false,
+    paperSounds: !stored && !legacyMode,
     spokenTurnGuidance: false,
     showCardColorAssist: false,
     reduceMotion: false,
@@ -57,24 +57,20 @@ function readDisplayPreferences(): GameDisplayPreferences {
   };
 }
 
-/** Persist display choices with the existing legacy and restricted-storage fallback. */
+/** Persist the player's choices and apply the senior preset independently. */
 export function useDisplayPreferences() {
   const displayPreferences = ref<GameDisplayPreferences>(readDisplayPreferences());
-watch(
-  displayPreferences,
-  (preferences) => {
-    writeStoredValue(DISPLAY_PREFERENCES_KEY, JSON.stringify(preferences));
-    document.documentElement.classList.toggle("show-card-color-assist", preferences.showCardColorAssist);
-  },
-  { deep: true },
-);
+  const showCardColorAssist = computed(() =>
+    displayPreferences.value.seniorMode || displayPreferences.value.showCardColorAssist,
+  );
 
-  onMounted(() => {
-  writeStoredValue(DISPLAY_PREFERENCES_KEY, JSON.stringify(displayPreferences.value));
-  document.documentElement.classList.toggle("show-card-color-assist", displayPreferences.value.showCardColorAssist);
-  });
-  onUnmounted(() => {
-  document.documentElement.classList.remove("show-card-color-assist");
-  });
-  return displayPreferences;
+  function applyDisplayPreferences() {
+    writeStoredValue(DISPLAY_PREFERENCES_KEY, JSON.stringify(displayPreferences.value));
+    document.documentElement.classList.toggle("show-card-color-assist", showCardColorAssist.value);
+  }
+
+  watch(displayPreferences, applyDisplayPreferences, { deep: true });
+  onMounted(applyDisplayPreferences);
+  onUnmounted(() => document.documentElement.classList.remove("show-card-color-assist"));
+  return { displayPreferences, showCardColorAssist };
 }
