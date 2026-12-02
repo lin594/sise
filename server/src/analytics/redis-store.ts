@@ -16,6 +16,24 @@ local function inc(key, field)
 end
 local seen = prefix .. 'event:' .. e.id
 if not redis.call('SET', seen, '1', 'NX', 'PX', actorTTL) then return 0 end
+if e.name == 'tutorial_step' then
+  local attemptKey = prefix .. 'tutorial:' .. e.visit
+  local highest = tonumber(redis.call('HGET', attemptKey, 'step')) or 0
+  if e.tutorialStep <= highest then return 0 end
+  local startedDay = tonumber(redis.call('HGET', attemptKey, 'day')) or day
+  local tutorialDaily = prefix .. 'day:' .. startedDay
+  if highest > 0 then redis.call('HINCRBY', tutorialDaily, 'tutorial:highest:' .. highest, -1) end
+  inc(tutorialDaily, 'tutorial:highest:' .. e.tutorialStep)
+  redis.call('PEXPIREAT', tutorialDaily, (startedDay + 90) * 86400000 - 28800000)
+  redis.call('HSET', attemptKey, 'step', e.tutorialStep, 'day', startedDay)
+  if highest == 0 then redis.call('PEXPIRE', attemptKey, actorTTL) end
+  return 1
+end
+if e.name == 'declaration_result' then
+  inc(daily, 'declaration:' .. e.mode .. ':' .. e.declarationStage .. ':' .. e.outcome)
+  redis.call('PEXPIREAT', daily, aggregateExpiry)
+  return 1
+end
 inc(daily, 'events:' .. e.source .. ':' .. e.name .. ':' .. e.mode .. ':' .. e.outcome)
 inc(daily, 'humans:' .. e.name .. ':' .. e.humans)
 redis.call('PEXPIREAT', daily, aggregateExpiry)

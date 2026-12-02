@@ -5,10 +5,12 @@ import { FourColorGameRoom } from "../../rooms/GameRoom.js";
 import { GameState, PlayerState } from "../../schema/game-state.schema.js";
 import { createTutorialDeal, advanceTutorial } from "../../rooms/tutorial.js";
 import { createPendingResponse } from "../../rooms/flow/support.js";
+import type { AnonymousEvent } from "../../analytics/events.js";
+import { configureProductAnalytics, ProductAnalytics } from "../../analytics/runtime.js";
 import type { TutorialTrack } from "../../game-core/tutorial.js";
 import { isRoomRecoverySnapshot } from "../../rooms/room-recovery.js";
 
-function roomForTutorial(track: TutorialTrack = "beginner"): any {
+function roomForTutorial(track: TutorialTrack = "beginner", profileToken?: string): any {
   const room = new FourColorGameRoom() as any;
   room.roomId = "teaching-test";
   room.state = new GameState();
@@ -24,6 +26,7 @@ function roomForTutorial(track: TutorialTrack = "beginner"): any {
   room.botIds = new Set(["B", "C", "D"]);
   room.seatByToken.set("private-teacher-token", "A");
   room.tutorial = { seatId: "A", step: "intro", track };
+  if (profileToken) room.profileTokenBySeat.set("A", profileToken);
   room.tickBots = () => {};
   room.bootstrapRound();
   return room;
@@ -130,6 +133,59 @@ test("tutorial learner can wait beyond the old deadline, recover, and explicitly
   room.onDispose(); restored.onDispose();
 });
 
+
+test("room emits numbered lesson progress and only the declaration stage that actually expired", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: Date.now() });
+  const profileToken = `gp_${"a".repeat(48)}`;
+  const captured: AnonymousEvent[] = [];
+  const analytics = new ProductAnalytics({
+    async record(event) {
+      captured.push(event);
+      if (event.name === "declaration_result" && event.outcome === "failed") throw new Error("analytics unavailable");
+    },
+  }, "test-analytics-secret-with-enough-characters");
+  configureProductAnalytics(analytics);
+  const room = roomForTutorial("beginner", profileToken);
+  try {
+    const client = { sessionId: "teacher", send() {} };
+    room.seatBySession.set(client.sessionId, "A");
+    room.tutorialActionAccepted = true;
+    room.advanceTutorialAfterAction(client, "pass");
+    room.bootstrapRound();
+
+    room.tutorial = null;
+    room.state.roomMode = "friends";
+    room.state.phase = "declaring";
+    room.state.declareEndsAt = Date.now() + 1;
+    const player = room.state.players.get("A");
+    player.declaredReady = false;
+    player.declarationStep = "fish";
+    room.playerHands.set("A", [
+      ...Array.from({ length: 4 }, (_, i) => ({ id: `fish_${i}`, color: "red", type: "ju" })),
+      ...Array.from({ length: 3 }, (_, i) => ({ id: `kong_${i}`, color: "green", type: "ma" })),
+    ]);
+    room.submitFishDeclaration("A", { fishCardIds: [] });
+    assert.equal(player.declarationStep, "kong");
+    room.scheduleDeclareTimeout(1);
+    t.mock.timers.tick(1);
+    assert.equal(player.declaredReady, true);
+    assert.equal(room.state.phase, "playing");
+
+    await new Promise<void>(resolve => setImmediate(resolve));
+    const lesson = captured.filter(event => event.name === "tutorial_step");
+    assert.deepEqual(lesson.map(event => event.tutorialStep), [1, 3, 1]);
+    assert.equal(new Set(lesson.map(event => event.visit)).size, 1);
+    assert.equal(lesson[0]?.id, lesson[2]?.id);
+    const declarations = captured.filter(event => event.name === "declaration_result");
+    assert.deepEqual(declarations.map(event => [event.declarationStage, event.outcome]), [["fish", "ready"], ["kong", "failed"]]);
+    assert.equal(analytics.status().dropped, 1);
+    assert.doesNotMatch(JSON.stringify(captured), /teaching-test|fish_1|kong_1|gp_a/);
+  } finally {
+    room.onDispose();
+    configureProductAnalytics(null);
+    await analytics.close();
+  }
+});
 
 test("public matchmaking cannot inject tutorial or recovery fixtures and preserves quick entry", () => {
   const options = { roomMode: "match", matchOpen: true, name: "玩家", playerToken: "local", profileToken: "profile" };
