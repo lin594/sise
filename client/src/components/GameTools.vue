@@ -65,7 +65,7 @@
 
     <Transition name="popover" @after-leave="finishOpeningRules">
       <section v-if="phraseOpen" id="quick-phrase-panel" ref="phrasePanelRef" class="phrase-panel" data-testid="quick-phrase-panel" role="dialog" aria-modal="true" aria-label="快捷互动" tabindex="-1" @keydown.esc.stop.prevent="closePhrases" @keydown.tab="trapPanelFocus($event, phrasePanelRef)">
-        <button type="button" @click="closePhrases">关闭互动</button>
+        <button class="phrase-close" type="button" @click="closePhrases">关闭互动</button>
         <p v-if="props.quickPhraseBusy" class="phrase-busy" role="status">上一条语音播放中…</p>
         <p v-else-if="quickPhrases.length === 0" class="phrase-busy" role="status">暂无互动音效</p>
         <button v-for="phrase in quickPhrases" :key="phrase.id" type="button" :disabled="props.quickPhraseBusy" @click="sendPhrase(phrase.id)">
@@ -1156,7 +1156,7 @@ onBeforeUnmount(() => {
 }
 
 .phrase-busy,
-.phrase-panel header,
+.phrase-panel .phrase-close,
 .phrase-panel .phrase-mute {
   grid-column: 1 / -1;
 }

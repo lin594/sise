@@ -3,9 +3,9 @@ export const quickPhraseWindowMs = 3000;
 export interface QuickPhraseAsset { id: string; label: string; gloss?: string; url: string }
 export const quickPhrases: readonly QuickPhraseAsset[] = [
   {"id":"41b4413af834fb8e","label":"阿紧阿紧","gloss":"快点出牌啦","url":"/quick-phrases/41b4413af834fb8e.m4a"},
-  {"id":"8fedb2a687637c41","label":"就墘勿会输钱","gloss":"在旁边看就不会输钱","url":"/quick-phrases/8fedb2a687637c41.m4a"},
-  {"id":"da5a888842dff400","label":"摝摝卡拉OK","gloss":"唱唱卡拉 OK，热闹一下","url":"/quick-phrases/da5a888842dff400.m4a"},
+  {"id":"8fedb2a687637c41","label":"就墘勿会输钱","gloss":"在旁边看就不会输","url":"/quick-phrases/8fedb2a687637c41.m4a"},
+  {"id":"da5a888842dff400","label":"摝摝卡拉OK","gloss":"唱唱歌，热闹一下","url":"/quick-phrases/da5a888842dff400.m4a"},
   {"id":"5ee619d9cd717865","label":"软软食快活","gloss":"慢慢吃，不着急","url":"/quick-phrases/5ee619d9cd717865.m4a"},
-  {"id":"06acf9ac04d57ea2","label":"下枝牌打倒转动","gloss":"下一张牌也许就能扭转局面","url":"/quick-phrases/06acf9ac04d57ea2.m4a"},
-  {"id":"b17a2eb95759f38d","label":"远远笃会来","gloss":"再等一等，想要的牌会来的","url":"/quick-phrases/b17a2eb95759f38d.m4a"},
+  {"id":"06acf9ac04d57ea2","label":"下枝牌打倒转动","gloss":"下一张牌也许能翻盘","url":"/quick-phrases/06acf9ac04d57ea2.m4a"},
+  {"id":"b17a2eb95759f38d","label":"远远笃会来","gloss":"等的牌总会来","url":"/quick-phrases/b17a2eb95759f38d.m4a"},
 ];
