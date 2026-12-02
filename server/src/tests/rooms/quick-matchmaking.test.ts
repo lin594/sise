@@ -143,7 +143,8 @@ test("settlement replay keeps accepted seats and rejects stale, duplicate or opt
   room.state.completedRounds = 1;
   room.state.hostPlayerId = "seat_0";
   room.state.matchReplayEndsAt = Date.now() + 30_000;
-  room.lastRoundResult = { roundNumber: 1 };
+  room.lastRoundResult = { roundNumber: 1, winnerId: "seat_0" };
+  room.nextRoundSetup = { mode: "fixed", dealerId: "seat_0" };
   const closed: number[] = [];
   const clientFor = (index: number): FakeClient => ({
     sessionId: `session-seat_${index}`,
@@ -167,6 +168,8 @@ test("settlement replay keeps accepted seats and rejects stale, duplicate or opt
     assert.deepEqual([...room.seatByToken.keys()], ["token-seat_0", "token-seat_1"]);
     assert.equal(room.state.phase, "waiting");
     assert.equal(room.state.players.get("seat_0").settlementAccepted, false);
+    assert.deepEqual(room.resolveBootstrapSetup(), { mode: "fixed", dealerId: "seat_0" });
+    assert.equal(room.lastRoundResult.winnerId, "seat_0");
 
     room.onJoin(clientFor(2), { playerToken: "token-seat_2" });
     assert.deepEqual(closed, [4111, 4111]);
@@ -185,6 +188,20 @@ test("settlement replay keeps accepted seats and rejects stale, duplicate or opt
     room.clearMatchReplayTimer();
     room.clearMatchStartTimer();
   }
+});
+
+test("a replacement quick-match occupant doesn't inherit the departed winner's deal", () => {
+  const { room } = createMatchRoom();
+  addHuman(room, 0);
+  addHuman(room, 1);
+  room.state.phase = "waiting";
+  room.state.completedRounds = 1;
+  room.lastRoundResult = { roundNumber: 1, winnerId: "seat_0" };
+  room.nextRoundSetup = { mode: "fixed", dealerId: "seat_0" };
+  room.removeSeat("seat_0", false);
+  addHuman(room, 0);
+  assert.equal(room.lastRoundResult, null);
+  assert.equal(room.resolveBootstrapSetup().mode, "picker");
 });
 
 test("a quick-match settlement exit keeps other players and completed result intact", () => {

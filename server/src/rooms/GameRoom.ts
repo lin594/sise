@@ -1427,6 +1427,10 @@ export class FourColorGameRoom extends Room<{ state: GameState }> {
   }
 
   private removeSeat(seatId: string, notifyClient: boolean): void {
+    if (this.isMatchReplayLobby()) {
+      if (this.lastRoundResult?.winnerId === seatId) this.lastRoundResult = null;
+      if (this.nextRoundSetup?.mode === "fixed" && this.nextRoundSetup.dealerId === seatId) this.nextRoundSetup = null;
+    }
     this.clearSeatReleaseTimer(seatId);
     this.clearTakeoverTimer(seatId);
     const sessionIds = [...this.seatBySession.entries()]
@@ -1668,7 +1672,10 @@ export class FourColorGameRoom extends Room<{ state: GameState }> {
       if (!retainedSeatIds.has(seatId)) this.removeSeat(seatId, false);
     }
     if (!retainedSeatIds.has(this.state.hostPlayerId)) this.transferHostToLowestOnlineHuman();
-    this.lastRoundResult = null;
+    // A continuing small-hu winner keeps the deal. If that player leaves,
+    // an incoming occupant of the same seat must not inherit the win.
+    if (this.lastRoundResult?.winnerId && !retainedSeatIds.has(this.lastRoundResult.winnerId)) this.lastRoundResult = null;
+    if (this.nextRoundSetup?.mode === "fixed" && !retainedSeatIds.has(this.nextRoundSetup.dealerId)) this.nextRoundSetup = null;
     this.backToLobby();
     this.onMatchRosterChanged();
   }
@@ -3541,7 +3548,7 @@ export class FourColorGameRoom extends Room<{ state: GameState }> {
         this.publicGeneralPool = [];
         this.dealerCard = null;
         this.dealerPickerId = null;
-        this.nextRoundSetup = null;
+        if (this.state.roomMode !== "match") this.nextRoundSetup = null;
         this.state.previousWinnerId = "";
         this.state.previousWinnerName = "";
         this.state.previousHuType = "";

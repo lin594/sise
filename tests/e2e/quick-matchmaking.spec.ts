@@ -253,6 +253,12 @@ test("quick-match replay keeps opted-in seats while an opt-out can still review"
       expect(await player.evaluate(() => localStorage.getItem("four_room_id"))).toBe(roomId);
       await expect(player.locator(".player-card [data-testid='player-status-icon'][data-status-kind='computer']")).toHaveCount(2);
     }
+    await expect.poll(() => first.evaluate(() => {
+      const bridge = (window as Window & {
+        __siseLocalTest?: { getRoomState: () => { dealerId: string } | null };
+      }).__siseLocalTest;
+      return bridge?.getRoomState()?.dealerId;
+    })).toBe("seat_0");
     expect(await reviewer.evaluate(() => localStorage.getItem("four_room_id"))).toBeNull();
     await reviewer.getByTestId("quick-return-to-modes").click();
     await expect(reviewer.getByTestId("mode-quick_match")).toBeFocused();
