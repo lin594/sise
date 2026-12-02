@@ -12,12 +12,16 @@ function makePaperBuffer(context: AudioContext, sound: PaperSound): AudioBuffer 
   const buffer = context.createBuffer(1, length, rate);
   const samples = buffer.getChannelData(0);
   let grain = 0;
+  // Paper noise must stay independent of the local game’s random sequence.
+  let noiseState = sound === "meld" ? 0x34c1992f : 0x918f6ab3;
   for (let i = 0; i < length; i++) {
     const time = i / rate;
     const settle = time - 0.045;
     const secondTap = sound === "meld" && settle >= 0 ? 0.65 * Math.exp(-settle * 68) : 0;
     const envelope = Math.min(1, time * 1800) * (Math.exp(-time * 72) + secondTap);
-    grain = grain * 0.62 + (Math.random() * 2 - 1) * 0.38;
+    noiseState = (Math.imul(noiseState, 1664525) + 1013904223) >>> 0;
+    const noise = noiseState / 0x100000000 * 2 - 1;
+    grain = grain * 0.62 + noise * 0.38;
     samples[i] = envelope * (0.24 * grain + 0.075 * Math.sin(2 * Math.PI * 175 * time));
   }
   return buffer;
