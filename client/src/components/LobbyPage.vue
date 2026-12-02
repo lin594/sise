@@ -168,7 +168,7 @@
             aria-atomic="true"
             data-testid="match-human-count"
           >真人 {{ matchHumanCount }} / 4</strong>
-          <span>先等真人，人数不足时电脑补位</span>
+          <span>等牌友，空位由电脑补齐</span>
         </div>
         <b
           role="timer"
@@ -386,7 +386,6 @@
         >
           {{ startLabel }}
         </button>
-        <p v-else-if="roomMode === 'match'" class="match-waiting-note">正在等牌友，准备好后会自动开始</p>
       </div>
       <span v-if="startHint" class="start-hint" role="status" aria-live="polite">{{ startHint }}</span>
     </div>
@@ -1085,12 +1084,6 @@ function trapLeaveFocus(event: KeyboardEvent): void {
   flex: 0 0 auto;
   color: #fff;
   font-size: 1rem;
-}
-
-.match-waiting-note {
-  margin: 0;
-  color: var(--ui-accent-text, #bae6fd);
-  font-weight: 750;
 }
 
 .scoring-card {

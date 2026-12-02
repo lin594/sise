@@ -38,6 +38,7 @@ export class PlayerState extends Schema {
   // Unbound wildcards for the new rule flow. Kept separate from exposed groups.
   @type([CardSchema]) wildcardPool = new ArraySchema<CardSchema>();
   @type([CardSchema]) fishArea = new ArraySchema<CardSchema>();
+  @type("boolean") settlementAccepted: boolean = false;
 }
 
 export class GameState extends Schema {
@@ -80,4 +81,5 @@ export class GameState extends Schema {
   @type("number") presentationUntil: number = 0;
   @type(CardSchema) responseCard: CardSchema = new CardSchema();
   @type(CardSchema) dealerCard: CardSchema = new CardSchema();
+  @type("number") matchReplayEndsAt: number = 0;
 }
