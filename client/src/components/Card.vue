@@ -126,13 +126,13 @@ const modeClass = computed<RenderedCardMode>(() => props.mode ?? "long");
   --seal-size: 8px;
   grid-template-columns: minmax(0, 1fr) var(--seal-size);
   grid-template-rows: minmax(0, 1fr);
-  gap: 0;
+  gap: 0 1px;
   padding: 0 1px 1px;
 }
 :global(html.show-card-color-assist .senior-mode .response-card-face.mode-large .text-top) {
   grid-column: 1;
   line-height: 1.1;
-  font-size: min(1.32em, calc((var(--card-ink-height, 100cqh) - 3px) / 1.1), calc(var(--card-ink-width, 100cqw) - var(--seal-size) - 2px));
+  font-size: min(1.32em, calc((var(--card-ink-height, 100cqh) - 3px) / 1.1), calc(var(--card-ink-width, 100cqw) - var(--seal-size) - 5px));
 }
 :global(html.show-card-color-assist .senior-mode .response-card-face.mode-large .color-seal) {
   grid-column: 2;
