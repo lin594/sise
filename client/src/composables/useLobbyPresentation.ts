@@ -29,7 +29,7 @@ export const lobbyModes: LobbyMode[] = [
   {
     id: "friends" as const,
     name: "好友同桌",
-    description: "创建房间，把链接发给朋友；空位也可以添加电脑。",
+    description: "创建房间邀请朋友，也可以输入房号加入。",
     badge: "邀请朋友",
     enabled: true,
   },
@@ -102,7 +102,7 @@ export function useLobbyPresentation({ state, players, connected, mySeatId, matc
       return "房间准备中";
     }
     if (!mySeatId.value) {
-      return "请先选择座位";
+      return remainingFriendSeats.value === 0 ? "座位已满，等待房主安排" : "请先选择座位";
     }
     if (hasOfflineFriend.value) {
       return "等待牌友重新上线";
@@ -137,6 +137,11 @@ export function useLobbyPresentation({ state, players, connected, mySeatId, matc
       return "正在补齐机器人并准备开始单人练习。";
     }
     if (!mySeatId.value) {
+      if (remainingFriendSeats.value === 0) {
+        return players.value.some(player => player.isConfiguredBot)
+          ? "可请房主移除一位电脑。空出座位后，就能在这里选座。"
+          : "空出座位后，就能在这里选座。";
+      }
       return "请选择一个写着“等待入座”的空座位；入座后等待房主开始。";
     }
     if (isHost.value) {
@@ -185,7 +190,7 @@ export function useLobbyPresentation({ state, players, connected, mySeatId, matc
     if (roundStartPending.value) return "开局请求已发送，请稍候";
     if (lobbyReadyPending.value !== null) return "准备状态已发送，请稍候";
     if (!isWaiting.value) return "";
-    if (!mySeatId.value) return "请先选择一个空座位";
+    if (!mySeatId.value) return "";
     if (state.value?.roomMode === "match") {
       if (hasOfflineFriend.value) {
         return "有牌友正在恢复连接，暂不能开始";

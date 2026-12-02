@@ -254,6 +254,7 @@ function normalizePlayer(raw: any): PlayerState {
     pendingFishGroupSizes: asNumberArray(raw?.pendingFishGroupSizes),
     declaredReady: Boolean(raw?.declaredReady),
     lobbyReady: Boolean(raw?.lobbyReady),
+    occupancyId: typeof raw?.occupancyId === "string" ? raw.occupancyId : undefined,
     isBot: Boolean(raw?.isBot),
     isAutoPlay: Boolean(raw?.isAutoPlay),
     isConfiguredBot: Boolean(raw?.isConfiguredBot),
@@ -1402,6 +1403,7 @@ export function useRoom(playerName = "Player") {
             player.connected ? 1 : 0,
             player.declaredReady ? 1 : 0,
             player.lobbyReady ? 1 : 0,
+            player.occupancyId,
             player.isBot ? 1 : 0,
             player.isAutoPlay ? 1 : 0,
             player.isConfiguredBot ? 1 : 0,
@@ -2514,9 +2516,9 @@ export function useRoom(playerName = "Player") {
     safeRoomSend("update_bot", { seatIndex, strength });
   }
 
-  function removeSeat(seatIndex: number) {
+  function removeSeat(seatIndex: number, occupancyId?: string) {
     joinError.value = "";
-    safeRoomSend("remove_seat", { seatIndex });
+    safeRoomSend("remove_seat", { seatIndex, occupancyId });
   }
 
   function sendQuickPhrase(phraseId: string): boolean {

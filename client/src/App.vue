@@ -201,6 +201,7 @@
       @start="startSelectedMode"
       @select-mode="startLobbyMode"
       @start-tutorial="startPracticeLobby"
+      @join-friend-room="joinFriendRoom"
       @copy-invite="copyInviteLink"
       @share-invite="shareInviteLink"
       @show-invite-qr="showInviteQr"
@@ -1256,11 +1257,12 @@ const gameToolsRef = ref<{
 } | null>(null);
 const lobbyPageRef = ref<{
   tutorialEntryOpen: boolean;
+  joinRoomOpen: boolean;
   handleNavigationBack: () => boolean;
   requestLeaveRoom: () => Promise<void>;
 } | null>(null);
 const roomNavigationProtected = computed(() =>
-  hasLobbySession.value || isConnectingWithoutState.value || Boolean(lobbyPageRef.value?.tutorialEntryOpen)
+  hasLobbySession.value || isConnectingWithoutState.value || Boolean(lobbyPageRef.value?.tutorialEntryOpen || lobbyPageRef.value?.joinRoomOpen)
 );
 const { inviteCopyFallbackUrl, inviteQrUrl, inviteQrRoomId, inviteActionPending, copyInviteLink, shareInviteLink, shareGame, showInviteQr, closeInviteQr, closeInviteCopyFallback } = useInviteActions({ activeRoomId, globalError, showGlobalNotice });
 const canShareInvite = true;
@@ -2199,22 +2201,31 @@ async function enterLobby() {
   writeNicknameHistory(mergedHistory);
   void updateGuestProfileNickname(nickname);
   enteredFrontLobby.value = true;
-  const invitedRoomId = entryInviteRoomId.value;
-  if (!invitedRoomId) {
+  if (!entryInviteRoomId.value) {
     await nextTick();
     document.querySelector<HTMLButtonElement>("[data-testid='mode-practice_bots']")?.focus();
     return;
   }
+  await joinFriendRoom(entryInviteRoomId.value);
+}
+
+let friendJoinAttempt = 0;
+async function joinFriendRoom(invitedRoomId: string): Promise<void> {
+  if (enteringLobby.value || hasLobbySession.value) return;
+  const attempt = ++friendJoinAttempt;
+  const fromModeSelection = !entryInviteRoomId.value;
+  entryInviteRoomId.value = invitedRoomId;
+  globalError.value = "";
   joiningFriendInvite.value = true;
   enteringLobby.value = true;
   try {
     const ok = await connect({
-      nameOverride: nickname,
+      nameOverride: entryName.value,
       roomId: invitedRoomId,
       exposeRoomIdInUrl: true,
       preserveState: true,
     });
-    if (!joiningFriendInvite.value || entryInviteRoomId.value !== invitedRoomId) {
+    if (attempt !== friendJoinAttempt || !joiningFriendInvite.value || entryInviteRoomId.value !== invitedRoomId) {
       return;
     }
     if (!ok) {
@@ -2229,14 +2240,17 @@ async function enterLobby() {
     }
   } catch (error) {
     trackProductEvent("join_failed", { mode: "friends", outcome: "failed" });
-    if (!joiningFriendInvite.value || entryInviteRoomId.value !== invitedRoomId) {
+    if (attempt !== friendJoinAttempt || !joiningFriendInvite.value || entryInviteRoomId.value !== invitedRoomId) {
       return;
     }
     globalError.value = error instanceof Error ? error.message : "加入好友房失败";
-    enteredFrontLobby.value = false;
+    if (fromModeSelection) entryInviteRoomId.value = "";
+    else enteredFrontLobby.value = false;
   } finally {
-    joiningFriendInvite.value = false;
-    enteringLobby.value = false;
+    if (attempt === friendJoinAttempt && joiningFriendInvite.value) {
+      joiningFriendInvite.value = false;
+      enteringLobby.value = false;
+    }
   }
 }
 
