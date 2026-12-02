@@ -6,27 +6,29 @@
         <h2 id="feedback-title">反馈游戏体验</h2>
         <button class="ghost" type="button" aria-label="关闭反馈" @click="close">关闭</button>
       </header>
-      <p v-if="sent" role="status">反馈已收到，谢谢你。</p>
-      <template v-else>
+      <p v-if="sent" ref="result" role="status" tabindex="-1">反馈已收到，谢谢你。</p>
+      <div v-else class="feedback-fields">
         <label for="feedback-category">遇到了什么？</label>
         <select id="feedback-category" v-model="category" required autofocus>
           <option disabled value="">请选择</option>
           <option v-for="item in categories" :key="item.value" :value="item.value">{{ item.label }}</option>
         </select>
         <label for="feedback-message">发生了什么？（可不填）</label>
-        <textarea id="feedback-message" v-model="message" rows="3" maxlength="240"
+        <textarea id="feedback-message" v-model="message" rows="2" maxlength="240"
           aria-describedby="feedback-privacy" />
         <p id="feedback-privacy">最多 240 字。请勿填写昵称、联系方式、房号、手牌或个人信息。</p>
         <p v-if="error" role="alert">{{ error }}</p>
-        <button class="primary" type="submit" :disabled="sending || !category">{{ sending ? "正在提交…" : "提交反馈" }}</button>
-      </template>
-      <a class="developer-link" href="https://github.com/lin594/sise" target="_blank" rel="noopener noreferrer" data-testid="repository-link">开发者入口 · GitHub ↗</a>
+      </div>
+      <footer>
+        <button v-if="!sent" class="primary" type="submit" :disabled="sending || !category">{{ sending ? "正在提交…" : "提交反馈" }}</button>
+        <a class="developer-link" href="https://github.com/lin594/sise" target="_blank" rel="noopener noreferrer" data-testid="repository-link">开发者入口 · GitHub ↗</a>
+      </footer>
     </form>
   </dialog>
 </template>
 
 <script setup lang="ts">
-import { onMounted, onUnmounted, ref } from "vue";
+import { nextTick, onMounted, onUnmounted, ref } from "vue";
 import { BACKEND_HTTP_URL } from "@/config/backend";
 
 const emit = defineEmits<{ close: [] }>();
@@ -37,6 +39,7 @@ const categories = [
   { value: "other", label: "其他建议" },
 ];
 const dialog = ref<HTMLDialogElement>();
+const result = ref<HTMLElement>();
 const category = ref("");
 const message = ref("");
 const error = ref("");
@@ -70,6 +73,8 @@ async function submitFeedback(): Promise<void> {
     });
     if (response.ok) {
       sent.value = true;
+      await nextTick();
+      result.value?.focus();
     } else {
       const payload = await response.json().catch(() => null);
       error.value = typeof payload?.message === "string" ? payload.message : "暂时无法提交，请稍后重试。";
@@ -93,9 +98,19 @@ dialog {
   border-radius:.8rem;
   background:var(--ui-panel,#162034);
   color:var(--ui-text,#f8fafc);
+  overflow:hidden;
 }
 dialog::backdrop { background:#020617bb; }
-form { display:grid; gap:.45rem; }
+form {
+  display:grid;
+  max-height:calc(var(--effective-viewport-height,100dvh) - 3.25rem);
+  grid-template-rows:auto minmax(0,1fr) auto;
+  gap:.4rem;
+}
+.feedback-fields { min-height:0; overflow:auto; display:grid; align-content:start; gap:.35rem; }
+footer { display:flex; align-items:center; flex-wrap:wrap; gap:.45rem .75rem; }
+footer .primary { flex:1 0 auto; }
+header button { color:inherit; background:var(--ui-raised,#1e293b); border:1px solid var(--ui-border,#64748b); border-radius:.45rem; }
 header { display:flex; justify-content:space-between; align-items:center; gap:.5rem; }
 h2,p { margin:0; }
 h2 { font-size:1.2rem; }

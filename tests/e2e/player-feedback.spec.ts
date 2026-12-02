@@ -12,8 +12,10 @@ for (const viewport of [{ width: 375, height: 667 }, { width: 568, height: 320 }
     await category.selectOption("text-size");
     await modal.getByLabel("发生了什么？（可不填）").fill("结算区字体偏小。");
     const submission = page.waitForRequest(request => new URL(request.url()).pathname === "/feedback" && request.method() === "POST");
+    const submit = modal.getByRole("button", { name: "提交反馈" });
+    await expect(submit).toBeInViewport({ ratio: 1 });
     await page.screenshot({ path: info.outputPath("feedback.png") });
-    await modal.getByRole("button", { name: "提交反馈" }).click();
+    await submit.click();
     const request = await submission;
     expect(request.postDataJSON()).toEqual({ category: "text-size", message: "结算区字体偏小。" });
     expect(await request.headerValue("cookie")).toBeNull();
