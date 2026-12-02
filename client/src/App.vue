@@ -92,11 +92,6 @@
         <span class="install-label-full">安装四色牌</span>
         <span class="install-label-short">安装</span>
       </button>
-      <aside v-if="seniorVoiceOffer" class="senior-voice-offer" data-testid="senior-voice-offer" aria-label="语音提示">
-        <span role="status">要开启“语音提示轮到我”吗？</span>
-        <button type="button" class="ghost" @click="dismissSeniorVoiceOffer(true)">开启语音</button>
-        <button type="button" class="ghost" @click="dismissSeniorVoiceOffer(false)">暂不开启</button>
-      </aside>
       <GameTools
         ref="gameToolsRef"
         :in-room="showGameTools"
@@ -152,6 +147,11 @@
         <button class="ghost reset-btn" type="button" data-testid="open-rules" @click="openRules">查看规则</button>
       </div>
     </header>
+    <aside v-if="seniorVoiceOffer" class="senior-voice-offer" data-testid="senior-voice-offer" aria-label="语音提示">
+      <span role="status">要开启“语音提示轮到我”吗？</span>
+      <button type="button" class="ghost" @click="dismissSeniorVoiceOffer(true)">开启语音</button>
+      <button type="button" class="ghost" @click="dismissSeniorVoiceOffer(false)">暂不开启</button>
+    </aside>
     <p v-if="globalError && !showSyncingScreen" class="error global-error" role="alert">{{ globalError }}</p>
     <p
       v-else-if="globalNotice"
@@ -2392,7 +2392,6 @@ watch(
 }
 
 .top {
-  position: relative;
   display: flex;
   justify-content: space-between;
   align-items: center;
@@ -2420,6 +2419,7 @@ watch(
 
 .senior-voice-offer {
   position: absolute;
+  grid-area: 1 / 1 / 2 / 2;
   z-index: 1;
   top: calc(100% + 0.35rem);
   left: 0.35rem;
@@ -2436,9 +2436,11 @@ watch(
   box-shadow: 0 5px 16px rgba(var(--ui-page-rgb, 2, 6, 23), 0.4);
   font-size: 0.875rem;
   font-weight: 700;
+  pointer-events: none;
 }
 
-.senior-voice-offer button { min-height: 44px; padding: 0.35rem 0.55rem; }
+.layout.game-tools-active .senior-voice-offer { z-index: 109; }
+.senior-voice-offer button { min-height: 44px; padding: 0.35rem 0.55rem; pointer-events: auto; }
 
 .top-brand {
   min-width: 0;
