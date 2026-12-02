@@ -16,6 +16,7 @@
     "protocol": {
       "description": "In-process HTTP handlers, room state machines, and snapshot stores; includes the custom 1 + 20 + 100 full-game checks. These are not WebSocket integration tests.",
       "files": [
+        "server/src/tests/http/feedback.test.ts",
         "server/src/tests/http/guest-profile-api.test.ts",
         "server/src/tests/http/guest-profile-resilience.test.ts",
         "server/src/tests/http/guest-profile-store.test.ts",
@@ -47,8 +48,9 @@
       ]
     },
     "services": {
-      "description": "Analytics checks including real Redis atomic deduplication, retention TTLs, and data isolation. Requires ANALYTICS_TEST_REDIS_URL.",
+      "description": "Analytics and feedback checks on real Redis, including deduplication, retention TTLs, and data isolation. Requires ANALYTICS_TEST_REDIS_URL.",
       "files": [
+        "server/src/tests/persistence/feedback-redis.test.ts",
         "server/src/tests/persistence/product-analytics.test.ts"
       ]
     }
