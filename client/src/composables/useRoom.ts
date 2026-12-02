@@ -502,7 +502,7 @@ export function useRoom(playerName = "Player") {
     tutorial.value = isTutorialStep(step) ? { step, track: isTutorialTrack(track) ? track : "beginner" } : null;
   };
   const listeningHints = ref<ListeningHints | null>(null);
-  const quickPhrase = ref<{ seatId: string; phraseId: string; text: string; sequence: number } | null>(null);
+  const quickPhrase = ref<{ seatId: string; phraseId: string; text: string; gloss?: string; sequence: number } | null>(null);
   const quickPhraseMuted = ref(readStoredValue(QUICK_PHRASE_MUTE_KEY) === "1");
   let quickPhraseTimer: number | null = null;
   let pendingLocalQuickPhrase: { seatId: string; phraseId: string; sentAt: number } | null = null;
@@ -577,7 +577,7 @@ export function useRoom(playerName = "Player") {
   ): void {
     const phrase = QUICK_PHRASES_BY_ID.get(phraseId);
     if (!phrase) return;
-    quickPhrase.value = { seatId, phraseId, text: phrase.label, sequence };
+    quickPhrase.value = { seatId, phraseId, text: phrase.label, gloss: phrase.gloss, sequence };
     if (quickPhraseTimer !== null) window.clearTimeout(quickPhraseTimer);
     quickPhraseTimer = window.setTimeout(() => {
       quickPhraseTimer = null;

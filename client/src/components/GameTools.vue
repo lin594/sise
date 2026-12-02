@@ -65,10 +65,13 @@
 
     <Transition name="popover" @after-leave="finishOpeningRules">
       <section v-if="phraseOpen" id="quick-phrase-panel" ref="phrasePanelRef" class="phrase-panel" data-testid="quick-phrase-panel" role="dialog" aria-modal="true" aria-label="快捷互动" tabindex="-1" @keydown.esc.stop.prevent="closePhrases" @keydown.tab="trapPanelFocus($event, phrasePanelRef)">
-        <button type="button" @click="closePhrases">关闭互动</button>
+        <button class="phrase-close" type="button" @click="closePhrases">关闭互动</button>
         <p v-if="props.quickPhraseBusy" class="phrase-busy" role="status">上一条语音播放中…</p>
         <p v-else-if="quickPhrases.length === 0" class="phrase-busy" role="status">暂无互动音效</p>
-        <button v-for="phrase in quickPhrases" :key="phrase.id" type="button" :disabled="props.quickPhraseBusy" @click="sendPhrase(phrase.id)">{{ phrase.label }}</button>
+        <button v-for="phrase in quickPhrases" :key="phrase.id" type="button" :disabled="props.quickPhraseBusy" @click="sendPhrase(phrase.id)">
+          <span class="phrase-label">{{ phrase.label }}</span>
+          <small v-if="phrase.gloss" class="phrase-gloss">{{ phrase.gloss }}</small>
+        </button>
         <button class="phrase-mute" type="button" :aria-pressed="props.quickPhraseMuted" @click="emit('setQuickPhraseMuted', !props.quickPhraseMuted)">
           {{ props.quickPhraseMuted ? "开启语音" : "关闭语音" }}
         </button>
@@ -1124,6 +1127,7 @@ onBeforeUnmount(() => {
   padding: 0.45rem;
   display: grid;
   gap: 0.35rem;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 
 .phrase-busy {
@@ -1142,6 +1146,25 @@ onBeforeUnmount(() => {
   color: var(--ui-text, #f8fafc);
   text-align: left;
   padding: 0.35rem 0.65rem;
+}
+
+.phrase-label,
+.phrase-gloss {
+  display: block;
+  line-height: 1.3;
+}
+
+.phrase-gloss {
+  margin-top: 0.14rem;
+  color: var(--ui-muted, #cbd5e1);
+  font-size: max(0.8125rem, 13px);
+  font-weight: 600;
+}
+
+.phrase-busy,
+.phrase-panel .phrase-close,
+.phrase-panel .phrase-mute {
+  grid-column: 1 / -1;
 }
 
 .phrase-panel .phrase-mute {

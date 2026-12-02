@@ -317,6 +317,7 @@
             v-if="shouldShowDeclarePanel"
             embedded
             :hand="privateHand"
+            :first-practice-intro="firstPracticeIntroActive"
             :step="mePlayer?.declarationStep || 'fish'"
             @marks="declarationMarks = $event"
             :submitted="isDeclareSubmitted"
@@ -404,6 +405,12 @@
           tabindex="0"
         >
           <p v-if="!derivedWinnerId">{{ endSummary }}</p>
+          <p v-if="tutorial" class="practice-intro-note" data-testid="tutorial-practice-intro">
+            正式牌局每家发 20 张，庄家发 21 张。手里有鱼、暗坎时，开局会请你确认；没有候选就跳过。
+          </p>
+          <p v-else-if="showPracticeIntroSettlement" class="practice-intro-note" data-testid="practice-settlement-intro">
+            胡牌含鱼或开时算大胡，胡牌分翻倍，否则是小胡。其余三家按坎、开、鱼互付；流局时四家都参与互付。
+          </p>
           <p v-if="roundDealerCard" class="end-global-info">本局定庄牌: {{ cardLabel(roundDealerCard) }}</p>
 
           <section v-if="settlementPlayers.length" class="settlement settlement-player-section">
@@ -538,9 +545,9 @@
 
         <div class="end-actions">
           <template v-if="tutorial">
-            <button class="primary" data-testid="tutorial-practice" :disabled="enteringLobby" @click="finishTutorial(false)">自己练一局</button>
-            <button class="ghost" data-testid="tutorial-invite" :disabled="enteringLobby" @click="finishTutorial(true)">邀请朋友</button>
-            <p class="host-actions-hint">下一局会发完整手牌。看到同色的车和马，可以留下来等炮。</p>
+            <button class="primary" type="button" data-testid="tutorial-practice" :disabled="!settlementReady || enteringLobby" @click="finishTutorial('practice')">自己练一局</button>
+            <button class="ghost" type="button" data-testid="tutorial-invite" :disabled="!settlementReady || enteringLobby" @click="finishTutorial('invite')">邀请朋友</button>
+            <button class="ghost" type="button" data-testid="tutorial-return-to-modes" :disabled="!settlementReady || enteringLobby" @click="finishTutorial('return')">返回玩法选择</button>
           </template>
           <template v-else-if="state?.roomMode === 'match'">
             <button
@@ -1076,11 +1083,22 @@ const privateHandSynchronized = computed(() => {
 });
 const canAct = computed(() => pendingActionDecision.value && privateHandSynchronized.value);
 const canDiscard = computed(() => pendingDiscardDecision.value && privateHandSynchronized.value);
+const firstPracticeIntroActive = computed(() =>
+  state.value?.roomMode === "practice" && !tutorial.value && contextHintsEnabled.value && practiceIntro.value === "pending",
+);
 const hintConcepts = computed<HintConcept[]>(() => {
   if (tutorial.value || !connected.value || !privateHandSynchronized.value || openingDealActive.value || tablePresentationActive.value) return [];
-  if (isDeclaring.value && !mePlayer.value?.declaredReady) return [mePlayer.value?.declarationStep === "fish" ? "fish" : "kan"];
+  if (isDeclaring.value && !mePlayer.value?.declaredReady) {
+    return firstPracticeIntroActive.value ? [] : [mePlayer.value?.declarationStep === "fish" ? "fish" : "kan"];
+  }
   if (!isPlaying.value) return [];
   const concepts: HintConcept[] = [];
+  const target = state.value?.responseCard;
+  if (firstPracticeIntroActive.value && canAct.value && state.value?.responsePhase === "local_draw"
+    && target?.source === "draw" && (target.type === "jiang" || target.color === "gold")
+    && availableActions.value.some(item => item.action === "chi" && item.enabled && !item.deferred)) {
+    concepts.push("practiceSpecial");
+  }
   if (availableActions.value.some(item => item.action === "chi" && Boolean(item.deferred))) concepts.push("earlyChi");
   for (const action of ["hu", "kai", "peng", "chi"] as const) {
     if (availableActions.value.some(item => item.action === action && item.enabled && !item.deferred)) concepts.push(action);
@@ -1090,12 +1108,16 @@ const hintConcepts = computed<HintConcept[]>(() => {
   if (canDiscard.value && (mePlayer.value?.generalArea?.length ?? 0) > 0) concepts.push("general");
   return concepts;
 });
-const { enabled: contextHintsEnabled, current: currentHint, text: contextHintText, dismiss: dismissContextHint, acknowledge: acknowledgeContextHint, setEnabled: setContextHintsEnabled, reset: resetContextHints } = useContextHints(hintConcepts, computed(() => decisionTimer.value.decisionKey));
+const {
+  enabled: contextHintsEnabled, practiceIntro, current: currentHint, text: contextHintText,
+  dismiss: dismissContextHint, acknowledge: acknowledgeContextHint, setEnabled: setContextHintsEnabled,
+  preparePracticeIntro, completePracticeIntro, reset: resetContextHints,
+} = useContextHints(hintConcepts, computed(() => decisionTimer.value.decisionKey));
 
 function focusHintDecisionControl(concept: HintConcept | null): void {
   const action = concept === "grab" || concept === "pass"
     ? "pass"
-    : concept === "earlyChi"
+    : concept === "earlyChi" || concept === "practiceSpecial"
       ? "chi"
       : concept === "hu" || concept === "kai" || concept === "peng" || concept === "chi"
         ? concept
@@ -1296,6 +1318,17 @@ const {
   confirmReturnLobby,
   trapReturnLobbyFocus
 } = useSettlement({ state, huResult, roundResult, players, mySeatId, activeRoomId, nextRound, returnLobby, connect, leaveRoom, joinError, isEnded, isHost, resolvedOwnCardMode: settlementOwnCardMode, resolvedTableCardMode: settlementTableCardMode, entryName, globalError, enteredFrontLobby, handleLeaveRoom: () => handleLeaveRoom(), generateRandomNickname, cardLabel });
+const showPracticeIntroSettlement = ref(false);
+watch([settlementReady, () => tutorial.value?.step, () => Boolean(mySettlementPlayer.value)], ([ready, lessonStep, participant]) => {
+  showPracticeIntroSettlement.value = false;
+  if (!ready || !participant) return;
+  if (lessonStep) {
+    if (lessonStep === "complete") preparePracticeIntro((guestProfile.value?.roundsPlayed ?? 0) > 0);
+    return;
+  }
+  showPracticeIntroSettlement.value = firstPracticeIntroActive.value;
+  completePracticeIntro();
+});
 const {
   confirmingResumeAbandon,
   syncExitButtonRef,
@@ -3469,6 +3502,16 @@ html[data-skin="puxian-house"] .layout .hu-panel :is(.score-total, .round-overvi
   display: flex;
   gap: 8px;
   margin-top: 14px;
+}
+
+.practice-intro-note {
+  margin: 0 0 0.55rem;
+  padding: 0.5rem 0.65rem;
+  border-inline-start: 3px solid var(--ui-accent);
+  color: var(--ui-text);
+  background: var(--ui-raised);
+  font-size: 0.875rem;
+  line-height: 1.4;
 }
 
 .host-actions-hint {
