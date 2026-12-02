@@ -2028,7 +2028,8 @@ function trapLeaveFocus(event: KeyboardEvent): void {
 :global(html[data-skin="puxian-house"] .lobby.mode-selection) { background: radial-gradient(ellipse at center, #315e55, #1f4b44) #1f4b44 !important; border: 5px solid #764734 !important; box-shadow: inset 0 0 0 1px #c99a70; }
 :global(html[data-skin="puxian-house"] .mode-selection .lobby-head h2) { color: #fff2d7; }
 :global(html[data-skin="puxian-house"] .mode-selection .lobby-kicker),
-:global(html[data-skin="puxian-house"] .mode-selection .lobby-rule-tip) { color: #e6d3b4; }
+:global(html[data-skin="puxian-house"] .mode-selection .lobby-rule-tip),
+:global(html[data-skin="puxian-house"] .mode-selection .practice-options > label) { color: #e6d3b4; }
 :global(html[data-skin="puxian-house"] .mode-selection .mode-card) { background: linear-gradient(145deg, #f6e7ce, #ead5b6) #ead5b6; border: 1px solid #ac8059; box-shadow: inset 0 1px #fff9, 0 3px 0 #53352477; }
 :global(html[data-skin="puxian-house"] .mode-selection .practice-card) { --ui-success-text: #245b43; }
 :global(html[data-skin="puxian-house"] .mode-selection .mode-share-card) { background-color: #f6e7ce; }
