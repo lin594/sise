@@ -530,7 +530,10 @@
           aria-atomic="true"
         >
           <strong>{{ quickPhraseSpeakerName }}</strong>
-          <span>{{ quickPhrase.text }}</span>
+          <div class="quick-phrase-copy">
+            <span>{{ quickPhrase.text }}</span>
+            <small v-if="quickPhrase.gloss">{{ quickPhrase.gloss }}</small>
+          </div>
         </div>
       </Transition>
 
@@ -953,7 +956,7 @@ const props = defineProps<{
   showCardColorAssist?: boolean;
   viewportTransformed?: boolean;
   viewportTransformKey?: string;
-  quickPhrase?: { seatId: string; phraseId: string; text: string; sequence: number } | null;
+  quickPhrase?: { seatId: string; phraseId: string; text: string; gloss?: string; sequence: number } | null;
 }>();
 
 const emit = defineEmits<{
@@ -6086,15 +6089,24 @@ watch(() => [props.tableLayout, props.tableCardMode, props.ownCardMode, flights.
 }
 
 .quick-phrase-toast strong {
-  flex: 0 0 auto;
-  color: var(--ui-accent-text, #0369a1);
-}
-
-.quick-phrase-toast span {
-  min-width: 0;
+  max-width: 35%;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  color: var(--ui-accent-text, #0369a1);
+}
+
+.quick-phrase-copy {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.quick-phrase-copy small {
+  display: block;
+  margin-top: 0.12rem;
+  color: var(--ui-muted, #475569);
+  font-size: max(0.8125rem, 13px);
+  font-weight: 600;
 }
 
 .table-notice-toast {
