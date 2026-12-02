@@ -266,6 +266,7 @@ const props = defineProps<{
   step: "fish" | "kong" | "done";
   submitted: boolean;
   embedded?: boolean;
+  firstPracticeIntro?: boolean;
   secondsLeft: number;
   untimed?: boolean;
   progressPercent: number;
@@ -352,12 +353,19 @@ const canRestoreRecommendation = computed(
 const confirmationText = computed(() => {
   return props.step === "fish" ? "确认鱼" : "确认坎数";
 });
-const declarationDescription = computed(() => props.step === "fish"
-  ? "选择要亮出的鱼；推荐鱼已选好，没有鱼也可直接确认。其他玩家先看到红色牌背。"
-  : props.step === "kong"
-    ? "手牌中的坎候选已标出；选择坎数，没有坎选 0，再点确认。"
-    : "声明已经完成，正在等待其他玩家声明。",
-);
+const declarationDescription = computed(() => {
+  if (props.step === "fish") {
+    return props.firstPracticeIntro
+      ? "四张同色同字的普通牌，或四至五张金条可以亮鱼。推荐已选好；亮出的牌会离开手牌，普通鱼 8 分，金条鱼 24 分。"
+      : "选择要亮出的鱼；推荐鱼已选好，没有鱼也可直接确认。其他玩家先看到红色牌背。";
+  }
+  if (props.step === "kong") {
+    return props.firstPracticeIntro
+      ? "三张同色同字的牌或三张金条可成坎。已选最高坎数，拿不准可少报。本局暗坎加转成的开，不能少于报出的数量。"
+      : "手牌中的坎候选已标出；选择坎数，没有坎选 0，再点确认。";
+  }
+  return "声明已经完成，正在等待其他玩家声明。";
+});
 const declarationStatusText = computed(() => {
   if (!props.connectionReady) return "等待网络恢复";
   if (props.submitted || props.step === "done") return "正在等待其他玩家声明";
