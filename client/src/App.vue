@@ -1306,11 +1306,11 @@ const {
   trapReturnLobbyFocus
 } = useSettlement({ state, huResult, roundResult, players, mySeatId, activeRoomId, nextRound, returnLobby, connect, leaveRoom, joinError, isEnded, isHost, resolvedOwnCardMode: settlementOwnCardMode, resolvedTableCardMode: settlementTableCardMode, entryName, globalError, enteredFrontLobby, handleLeaveRoom: () => handleLeaveRoom(), generateRandomNickname, cardLabel });
 const showPracticeIntroSettlement = ref(false);
-watch([settlementReady, () => Boolean(tutorial.value), () => Boolean(mySettlementPlayer.value)], ([ready, isTutorial, participant]) => {
+watch([settlementReady, () => tutorial.value?.step, () => Boolean(mySettlementPlayer.value)], ([ready, lessonStep, participant]) => {
   showPracticeIntroSettlement.value = false;
   if (!ready || !participant) return;
-  if (isTutorial) {
-    preparePracticeIntro((guestProfile.value?.roundsPlayed ?? 0) > 0);
+  if (lessonStep) {
+    if (lessonStep === "complete") preparePracticeIntro((guestProfile.value?.roundsPlayed ?? 0) > 0);
     return;
   }
   showPracticeIntroSettlement.value = firstPracticeIntroActive.value;
