@@ -65,6 +65,8 @@ export function applyDebugScenario(context: DebugScenarioContext, seatId: string
       seat.fishArea.clear(); seat.declaredKongs = id === seatId ? 1 : 0;
     }
     for (let i = 0; i < 3; i++) add(`protected-kan-${i}`, "red", "ma");
+    add("protected-general", "white", "jiang");
+    add("protected-gold", "gold", "gong");
     add("legal-discard", "white", "shi");
     context.state.phase = "playing";
     context.updatePublicHandCounts();

@@ -117,6 +117,28 @@ const modeClass = computed<RenderedCardMode>(() => props.mode ?? "long");
   rotate: 0deg;
   pointer-events: none;
 }
+/* Senior cards keep the enlarged glyph and use the available ink area for its seal. */
+:global(html.show-card-color-assist .senior-mode .hand-card .mode-large .text-top) {
+  line-height: 1.1;
+  font-size: min(1.32em, calc((var(--card-ink-height, 100cqh) - var(--seal-size) * 1.5 - 3px) / 1.1), calc(var(--card-ink-width, 100cqw) - 4px));
+}
+:global(html.show-card-color-assist .senior-mode .response-card-face.mode-large .card-face) {
+  --seal-size: 8px;
+  grid-template-columns: minmax(0, 1fr) var(--seal-size);
+  grid-template-rows: minmax(0, 1fr);
+  gap: 0 1px;
+  padding: 0 1px 1px;
+}
+:global(html.show-card-color-assist .senior-mode .response-card-face.mode-large .text-top) {
+  grid-column: 1;
+  line-height: 1.1;
+  font-size: min(1.32em, calc((var(--card-ink-height, 100cqh) - 3px) / 1.1), calc(var(--card-ink-width, 100cqw) - var(--seal-size) - 5px));
+}
+:global(html.show-card-color-assist .senior-mode .response-card-face.mode-large .color-seal) {
+  grid-column: 2;
+  grid-row: 1;
+  align-self: end;
+}
 /* On very short faces, use the free corner beside the name instead of
    shrinking the name to squeeze two lines into the same card. */
 @container (max-height: 28px) {

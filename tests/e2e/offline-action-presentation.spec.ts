@@ -85,8 +85,18 @@ test("each local action is painted, held through its animation, then hands contr
     await humanStep(page);
     return (await state(page)).tableTransitions.some((event: any) => /^seat_3 /.test(event.action));
   }, { timeout: 20_000, intervals: [100] }).toBe(true);
+  const labels: Record<string, string> = { DISCARD: "出牌", CHI: "吃", PENG: "碰", KAI: "开", FORCE_TAKE: "吃", ZHUA: "抓", PASS: "过" };
+  const finalEvent = (await state(page)).tableTransitions.find((event: any) => /^seat_3 /.test(event.action));
+  const finalLabel = labels[finalEvent.action.split(" ")[1]];
+  // A published move may arrive one WebKit frame before its label and cards.
+  let samples: any[] = [];
+  await expect.poll(async () => {
+    samples = await page.evaluate(() => (window as any).presentationSamples);
+    return samples.some((sample) =>
+      sample.event?.id === finalEvent.id && sample.flights > 0 && sample.labels.includes(finalLabel),
+    );
+  }).toBe(true);
   await page.screenshot({ path: info.outputPath("third-bot.png") });
-  const samples = await page.evaluate(() => (window as any).presentationSamples);
   const timelinePath = info.outputPath("painted-action-timeline.json");
   await writeFile(timelinePath, JSON.stringify(samples, null, 2));
   await info.attach("painted-action-timeline", { path: timelinePath, contentType: "application/json" });
@@ -106,7 +116,6 @@ test("each local action is painted, held through its animation, then hands contr
     }
     if (samples[index - 1].event) expect(samples[index].at).toBeGreaterThanOrEqual(samples[index - 1].until - 20);
   }
-  const labels: Record<string, string> = { DISCARD: "出牌", CHI: "吃", PENG: "碰", KAI: "开", FORCE_TAKE: "吃", ZHUA: "抓", PASS: "过" };
   const animated = samples.filter((sample: any) => sample.flights > 0 && sample.event?.action);
   expect(animated.length).toBeGreaterThan(1);
   for (const sample of animated) expect(sample.labels).toContain(labels[sample.event.action.split(" ")[1]]);
