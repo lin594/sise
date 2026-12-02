@@ -52,6 +52,10 @@ async function completeLocalRound(page: Page): Promise<void> {
     return result?.players?.length ?? 0;
   })).toBe(4);
 
+  expect(await page.evaluate(() => {
+    const record = JSON.parse(localStorage.getItem("sise_offline_practice_v1") || "{}");
+    return { rounds: record.rounds, best: record.best, activeSave: record.saved };
+  })).toEqual({ rounds: 1, best: expect.any(Number), activeSave: null });
   await page.getByTestId("next-round-trigger").click();
   await expect(page.getByTestId("settlement-panel")).toHaveCount(0);
   await expect(page.getByTestId("game-board")).toBeVisible();
@@ -249,4 +253,65 @@ test("offline play shows discard listening marks and wait details", async ({ bro
     await expect(page.getByTestId("listening-details")).toBeVisible();
     await expect(page.getByTestId("listening-wait").first()).toBeVisible();
   } finally { await context.close(); }
+});
+
+test("offline refresh resumes the saved deal and keeps the chosen bot difficulty", async ({ browser, browserName, baseURL }) => {
+  test.skip(browserName === "webkit", "Playwright WebKit blocks cached navigation with context.setOffline(true).");
+  const context = await browser.newContext({ serviceWorkers: "allow" });
+  try {
+    await prepareContext(context);
+    const page = await context.newPage();
+    await page.goto(`${baseURL}/?e2eDebug=1`);
+    await expect(page.getByTestId("offline-readiness")).toHaveAttribute("data-state", "ready");
+    await page.waitForFunction(() => Boolean(navigator.serviceWorker.controller));
+    await page.getByLabel("电脑难度").selectOption("85");
+    await page.getByTestId("mode-practice_bots").click();
+    await expect(page.getByTestId("game-board")).toBeVisible();
+
+    const saved = () => page.evaluate(() => {
+      const data = JSON.parse(localStorage.getItem("sise_offline_practice_v1") || "{}");
+      return {
+        id: data.saved?.id,
+        cards: data.saved?.snapshot.session.playerHands[0][1].map((card: { id: string }) => card.id),
+        difficulty: data.saved?.snapshot.strength,
+      };
+    });
+    const before = await saved();
+    expect(before.difficulty).toBe(85);
+    expect(before.cards.length).toBeGreaterThanOrEqual(20);
+    await context.setOffline(true);
+    await page.reload({ waitUntil: "domcontentloaded" });
+    await expect(page.getByTestId("game-board")).toBeVisible();
+    expect(await saved()).toEqual(before);
+    await expect(page.locator(".deal-overlay")).toHaveCount(0);
+    await finishDeclarationIfNeeded(page);
+    await expect(page.getByTestId("decision-countdown")).toHaveText("不限时");
+  } finally {
+    await context.close();
+  }
+});
+
+test("app update confirms during practice and Escape restores the update button", async ({ page }) => {
+  await page.setViewportSize({ width: 568, height: 320 });
+  await page.goto("/?e2eDebug=1");
+  await page.getByTestId("mode-practice_bots").click();
+  await expect(page.getByTestId("game-board")).toBeVisible();
+  await page.evaluate(() => (window as Window & { __siseLocalTest?: { offerAppUpdate: () => void } }).__siseLocalTest?.offerAppUpdate());
+  const update = page.getByTestId("pwa-update-entry");
+  await update.click();
+  const dialog = page.getByTestId("pwa-update-confirm");
+  await expect(dialog).toContainText("进度已保存在本机");
+  await expect(dialog.getByRole("button", { name: "继续本局" })).toBeFocused();
+  await expect(dialog.getByRole("button", { name: "刷新到最新版" })).toBeInViewport();
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+  await expect(update).toBeFocused();
+  await expect(page.getByTestId("game-board")).toBeVisible();
+  await update.click();
+  await Promise.all([
+    page.waitForEvent("domcontentloaded"),
+    dialog.getByRole("button", { name: "刷新到最新版" }).click(),
+  ]);
+  await expect(page.getByTestId("game-board")).toBeVisible();
+  await expect(dialog).toHaveCount(0);
 });

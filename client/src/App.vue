@@ -72,7 +72,7 @@
         type="button"
         data-testid="pwa-update-entry"
         aria-label="新版本已准备好，刷新到最新版"
-        @click="reloadForOfflineUpdate"
+        @click="requestAppUpdate"
       >
         <span class="update-label-full">新版本已准备好 · 刷新</span>
         <span class="update-label-short">新版 · 刷新</span>
@@ -179,7 +179,10 @@
       :match-seconds-left="matchSecondsLeft"
       :scoring-mode="state?.scoringMode || 'single'"
       :completed-rounds="state?.completedRounds || 0"
-      :guest-profile-summary="guestProfileSummary"
+      :has-saved-practice="hasSavedPractice"
+      :practice-strength="practiceStrength"
+      :local-practice-stats="localPracticeStats"
+      :guest-profile-summary="lobbyRecordSummary"
       :guest-profile-name="guestProfile?.nickname || entryName"
       :guest-profile-rounds="guestProfile?.roundsPlayed || 0"
       :guest-profile-wins="guestProfile?.huWins || 0"
@@ -194,6 +197,8 @@
       @start="startSelectedMode"
       @select-mode="startLobbyMode"
       @start-tutorial="startPracticeLobby"
+      @restart-practice="startOfflinePracticeLobby(true)"
+      @practice-strength="setPracticeStrength"
       @copy-invite="copyInviteLink"
       @share-invite="shareInviteLink"
       @show-invite-qr="showInviteQr"
@@ -701,6 +706,8 @@
       </section>
     </div>
 
+    <AppUpdateDialog v-if="appUpdateOpen" :description="appUpdateDescription" @close="cancelAppUpdate" @confirm="reloadForOfflineUpdate" />
+
     <NicknameDialog v-if="nicknameDialogOpen" :nickname="entryName" :history="nicknameHistory"
       @save="saveNickname" @close="closeNicknameDialog" @randomize="nicknameDraftRandom = generateRandomNickname()" :random-name="nicknameDraftRandom" />
 
@@ -770,6 +777,7 @@ import { useLobbyPresentation, lobbyModes, type LobbyModeId } from "@/composable
 import { useSettlement } from "@/composables/useSettlement";
 import { useDisplayPreferences } from "@/composables/useDisplayPreferences";
 import { useInstallGuide } from "@/composables/useInstallGuide";
+import AppUpdateDialog from "@/components/AppUpdateDialog.vue";
 import { useOfflineReadiness } from "@/composables/useOfflineReadiness";
 import { sessionAudioMuted } from "@/composables/sessionAudio";
 import { usePaperSounds } from "@/composables/usePaperSounds";
@@ -815,6 +823,7 @@ const { guestProfile, refreshGuestProfileAfterSettlement, updateGuestProfileNick
 const {
   connect,
   startOfflinePractice,
+  hasSavedPractice, practiceStrength, localPracticeStats, setPracticeStrength, offlineProgressPersistent,
   connected,
   connectionState,
   reconnectAttempt,
@@ -888,6 +897,7 @@ type LocalTestBridgeWindow = Window & {
     setListeningHintsOverride: (hints: typeof listeningHints.value) => void;
     advanceOfflinePracticeAsBot: () => boolean;
     startServerPractice: () => void;
+    offerAppUpdate: () => void;
   };
 };
 
@@ -925,6 +935,7 @@ function installLocalTestBridge(): void {
     },
     advanceOfflinePracticeAsBot: () => debugAdvanceOfflinePracticeAsBot(),
     startServerPractice: () => void startPracticeLobby(),
+    offerAppUpdate: () => { offlineUpdateAvailable.value = true; },
   };
 }
 
@@ -981,6 +992,33 @@ const showModeLobby = computed(() => {
   return isWaiting.value || (enteredFrontLobby.value && !state.value);
 });
 const showGameTools = computed(() => isDeclaring.value || isPlaying.value || isEnded.value);
+const lobbyRecordSummary = computed(() => !guestProfile.value?.roundsPlayed && localPracticeStats.value.rounds
+  ? `本机练习 ${localPracticeStats.value.rounds} 局`
+  : guestProfileSummary.value);
+const appUpdateOpen = ref(false);
+let appUpdateTrigger: HTMLElement | null = null;
+const appUpdateDescription = computed(() => activeRoomId.value !== "offline-practice"
+  ? "刷新时会短暂离开牌桌。页面重新打开后会尝试恢复原来的座位。"
+  : offlineProgressPersistent.value
+    ? "当前进度已保存在本机，刷新后会自动继续练习。"
+    : "浏览器未能长期保存当前进度。刷新后，当前练习可能丢失。");
+
+function requestAppUpdate(event: MouseEvent): void {
+  if (!(isDeclaring.value || isPlaying.value || hasLobbySession.value && !isEnded.value)) {
+    reloadForOfflineUpdate();
+    return;
+  }
+  appUpdateTrigger = event.currentTarget instanceof HTMLElement ? event.currentTarget : null;
+  appUpdateOpen.value = true;
+}
+
+async function cancelAppUpdate(): Promise<void> {
+  appUpdateOpen.value = false;
+  const trigger = appUpdateTrigger;
+  appUpdateTrigger = null;
+  await nextTick();
+  trigger?.focus();
+}
 const {
   canPressStartGame,
   canStartSelectedMode,
@@ -1298,7 +1336,7 @@ const {
   trapResumeAbandonFocus
 } = useRoomRecovery({
   state, connected, connect, retryConnection, connectionState, joinError, acceptedStateRevision, mySeatId,
-  entryName, entryInviteRoomId, enteredFrontLobby, enteringLobby, restoringStoredSession, joiningFriendInvite, startingRoomMode, globalError, nicknameHistory, storedEntryNameAtBoot, nicknameHistoryAtBoot, generateRandomNickname, enterLobby, privateHandSynchronized, returnToModeSelectionFromRoom: () => returnToModeSelectionFromRoom()
+  entryName, entryInviteRoomId, enteredFrontLobby, enteringLobby, restoringStoredSession, joiningFriendInvite, startingRoomMode, globalError, nicknameHistory, storedEntryNameAtBoot, nicknameHistoryAtBoot, generateRandomNickname, enterLobby, resumeOfflinePractice: name => startOfflinePractice(name, { onlyRecent: true }), privateHandSynchronized, returnToModeSelectionFromRoom: () => returnToModeSelectionFromRoom()
 });
 useRoomNavigation({ roomNavigationProtected, activeRoomId, state, connectionState, showEntry, hasFriendInvite, hasLobbySession, confirmingResumeAbandon, requestRoomExitFromBrowserBack });
 let rulesReturnFocus: HTMLElement | null = null;
@@ -1419,6 +1457,10 @@ function trapRulesFocus(event: KeyboardEvent): void {
 }
 
 function closeTopmostRoomLayerForBack(): boolean {
+  if (appUpdateOpen.value) {
+    void cancelAppUpdate();
+    return true;
+  }
   if (confirmingResumeAbandon.value) {
     cancelResumeAbandon();
     return true;
@@ -2163,7 +2205,7 @@ async function enterLobby() {
   }
 }
 
-const { returnToModeSelectionFromRoom, handleLeaveRoom, startLobbyMode, startSelectedMode, finishTutorial, startPracticeLobby } = useRoomLifecycle({
+const { returnToModeSelectionFromRoom, handleLeaveRoom, startLobbyMode, startSelectedMode, finishTutorial, startPracticeLobby, startOfflinePracticeLobby } = useRoomLifecycle({
   state, tutorial, connected, connect, startOfflinePractice, leaveRoom, joinError, activeRoomId,
   entryName, entryInviteRoomId, globalError, enteredFrontLobby, enteringLobby, restoringStoredSession, joiningFriendInvite, startingRoomMode, pendingPracticeAutoStart, selectedLobbyMode, hasLobbySession, generateRandomNickname, clearRoundStartPending, clearSeatClaimPending, clearLobbyReadyPending, clearSettlementTransitionPending, requestRoundStart, maybeAutoStartPractice
 });

@@ -29,13 +29,27 @@ import {
   shouldEndDrawAfterUpperPass,
 } from "../rooms/flow/support.js";
 import type { AvailableActionEntry } from "../rooms/flow/playing-flow.js";
-import { GameSession, type PendingResponse } from "./game-session.js";
+import { GameSession, type PendingResponse, type SerializedGameSessionState } from "./game-session.js";
 import { PUTIAN_V1_RULE_REF, type RoundBootstrapSetup } from "./ruleset.js";
 import { appendTableTransition, readTableTransitions, type TableTransition, type TableLocation } from "../rooms/flow/table-presentation.js";
 
 const HUMAN_ID = "seat_0";
 const SEATS = [HUMAN_ID, "seat_1", "seat_2", "seat_3"] as const;
 const BOT_NAMES = ["阿福", "春妹", "海叔"] as const;
+
+export type PracticeStrength = 20 | 50 | 85;
+
+type DeferredHumanChi = { cardId: string; candidateId: string };
+type PendingRoundEnd = { lastAction: string; winnerId: string | null; groups: string[] };
+
+export interface OfflinePracticeSnapshot {
+  version: 1;
+  strength: PracticeStrength;
+  state: ReturnType<GameState["toJSON"]>;
+  session: SerializedGameSessionState;
+  deferredHumanChi: DeferredHumanChi | null;
+  pendingRoundEnd: PendingRoundEnd | null;
+}
 
 export interface OfflineActionRequest {
   action: ActionType;
@@ -110,18 +124,26 @@ export class OfflinePracticeSession {
   readonly gameSession = new GameSession(PUTIAN_V1_RULE_REF);
   readonly state = new GameState();
   readonly humanSeatId = HUMAN_ID;
-  private readonly ops = createRoomStateOps(
-    this.state,
-    this.gameSession.state.playerHands,
-    () => this.pendingResponse?.ownerId ?? null,
-    () => this.gameSession.rules.enforceDeclaredKans,
-    (hand, cardId, declaredKongs) => this.gameSession.rules.canDiscard(hand, cardId, declaredKongs),
-  );
-  private lastRoundResult: OfflineRoundResult | null = null;
-  private deferredHumanChi: { cardId: string; candidateId: string } | null = null;
-  private pendingRoundEnd: { lastAction: string; winnerId: string | null; groups: string[] } | null = null;
+  private ops = this.createOps();
 
-  constructor(humanName: string, private readonly random: () => number = Math.random) {
+  private createOps() {
+    return createRoomStateOps(
+      this.state,
+      this.gameSession.state.playerHands,
+      () => this.pendingResponse?.ownerId ?? null,
+      () => this.gameSession.rules.enforceDeclaredKans,
+      (hand, cardId, declaredKongs) => this.gameSession.rules.canDiscard(hand, cardId, declaredKongs),
+    );
+  }
+  private lastRoundResult: OfflineRoundResult | null = null;
+  private deferredHumanChi: DeferredHumanChi | null = null;
+  private pendingRoundEnd: PendingRoundEnd | null = null;
+
+  constructor(
+    humanName: string,
+    private readonly random: () => number = Math.random,
+    private strength: PracticeStrength = 50,
+  ) {
     this.state.roomMode = "practice";
     this.state.scoringMode = "single";
     this.state.hostPlayerId = HUMAN_ID;
@@ -134,10 +156,57 @@ export class OfflinePracticeSession {
       player.isBot = index !== 0;
       player.isConfiguredBot = index !== 0;
       player.connected = index === 0;
-      player.botStrength = 50;
+      player.botStrength = strength;
       this.state.players.set(seatId, player);
       this.gameSession.state.playerHands.set(seatId, []);
       if (index !== 0) this.gameSession.state.botIds.add(seatId);
+    }
+  }
+
+  get roundResult(): OfflineRoundResult | null { return this.lastRoundResult; }
+
+  snapshot(): OfflinePracticeSnapshot {
+    return {
+      version: 1,
+      strength: this.strength,
+      state: this.state.toJSON(),
+      session: this.gameSession.serialize(),
+      deferredHumanChi: this.deferredHumanChi,
+      pendingRoundEnd: this.pendingRoundEnd,
+    };
+  }
+
+  static restore(snapshot: OfflinePracticeSnapshot): OfflinePracticeSession | null {
+    try {
+      const { version, strength, state, session, deferredHumanChi, pendingRoundEnd } = snapshot;
+      if (version !== 1 || ![20, 50, 85].includes(strength) || state.roomMode !== "practice"
+        || (state.phase !== "declaring" && state.phase !== "playing") || !Number.isSafeInteger(state.stateRevision)
+        || session.deck.length !== state.deckCount || session.playerOrder.join() !== SEATS.join()
+        || session.botIds.join() !== SEATS.slice(1).join() || session.playerHands.length !== SEATS.length
+        || session.playerHands.some(([id, cards], index) => id !== SEATS[index] || !state.players[id] || !Array.isArray(cards))
+        || (state.phase === "playing" && !session.pendingResponse && !session.awaitingDiscardOwnerId && !pendingRoundEnd)) return null;
+      const practice = new OfflinePracticeSession(state.players[HUMAN_ID]!.name, Math.random, strength);
+      practice.state.restore(state);
+      practice.gameSession.restore(session);
+      practice.ops = practice.createOps();
+      practice.deferredHumanChi = deferredHumanChi;
+      practice.pendingRoundEnd = pendingRoundEnd;
+      // Persist authoritative positions. A visual transition from the old page
+      // should never delay input or play again on the replacement page.
+      practice.state.presentationUntil = 0;
+      practice.state.tableTransitionsJson = "[]";
+      practice.view();
+      return practice;
+    } catch {
+      return null;
+    }
+  }
+
+  setStrength(strength: PracticeStrength): void {
+    this.strength = strength;
+    for (const id of this.botIds) {
+      const player = this.state.players.get(id);
+      if (player) player.botStrength = strength;
     }
   }
 
@@ -307,7 +376,7 @@ export class OfflinePracticeSession {
         hand: this.playerHands.get(ownerId) ?? [],
         visibleCards: this.buildBotVisibleCards(),
         declaredKongs: this.state.players.get(ownerId)?.declaredKongs ?? 0,
-        strength: 50,
+        strength: this.strength,
         random: this.random,
       });
       this.discardFor(ownerId, picked?.id);
@@ -328,7 +397,7 @@ export class OfflinePracticeSession {
       pendingCard: pending.card,
       actions,
       visibleCards: this.buildBotVisibleCards(),
-      strength: 50,
+      strength: this.strength,
       random: this.random,
     });
     if (choice.action === "chi") this.executeEat(ownerId, choice.candidateId);
@@ -611,7 +680,7 @@ export class OfflinePracticeSession {
         pendingCard: pending.card,
         actions,
         visibleCards: this.buildBotVisibleCards(),
-        strength: 50,
+        strength: this.strength,
         random: this.random,
       });
       pending.collectives.set(seatId, choice);
