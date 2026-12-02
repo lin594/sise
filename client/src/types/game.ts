@@ -64,6 +64,7 @@ export interface Card {
 
 export interface PlayerState {
   clientId: string;
+  occupancyId?: string;
   seatIndex: number;
   name: string;
   handCount?: number;

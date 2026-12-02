@@ -12,7 +12,7 @@
       <div>
         <p class="lobby-kicker">{{ kicker }}</p>
         <h2 ref="lobbyTitleRef" tabindex="-1">{{ title }}</h2>
-        <p class="lobby-rule-tip">{{ subtitle }}</p>
+        <p v-if="!showFriendSeatInstruction" class="lobby-rule-tip">{{ subtitle }}</p>
       </div>
       <div class="lobby-head-actions">
         <button
@@ -100,6 +100,9 @@
         </button>
       </div>
 
+      <button v-if="modes.length" ref="joinRoomButtonRef" type="button" class="ghost join-room-entry"
+        data-testid="join-friend-room" aria-haspopup="dialog" :aria-expanded="joinRoomOpen"
+        :disabled="startPending" @click="openJoinRoom">输入房号加入好友房</button>
       <slot v-if="modes.length" name="recommendation" />
       <div v-if="modes.length" class="mode-share-card">
         <div>
@@ -179,6 +182,8 @@
         </b>
       </section>
 
+      <p v-if="showFriendSeatInstruction" class="friend-seat-instruction" role="status"
+        data-testid="friend-seat-instruction">{{ subtitle }}</p>
       <div v-if="roomId" class="seat-grid" data-testid="seat-grid">
         <article
           v-for="slot in seatSlots"
@@ -233,13 +238,14 @@
                   </button>
                 </div>
               </div>
-              <button class="danger mini" type="button" @click="$emit('remove-seat', slot.seatIndex)">移除机器人</button>
+              <button class="danger mini" type="button" @click="emit('remove-seat', slot.seatIndex, slot.player.occupancyId)">移除机器人</button>
             </details>
             <button
               v-else-if="roomMode === 'friends' && isHost && slot.player.clientId !== hostPlayerId"
               class="danger mini"
               type="button"
-              @click="$emit('remove-seat', slot.seatIndex)"
+              :disabled="!slot.player.occupancyId"
+              @click="requestRemovePlayer(slot.player, $event)"
             >
               移出玩家
             </button>
@@ -342,7 +348,7 @@
       <p v-if="joinError" class="error" role="alert">{{ joinError }}</p>
     </div>
 
-    <div v-if="!modes.length" class="lobby-actions">
+    <div v-if="!modes.length && !showFriendSeatInstruction" class="lobby-actions">
       <div class="lobby-primary-actions">
         <button
           v-if="showFillBots"
@@ -442,6 +448,26 @@
       </div>
     </Teleport>
 
+    <Teleport v-if="modes.length && joinRoomOpen" to=".layout">
+      <div class="join-room-mask" @click.self="closeJoinRoom">
+        <form class="waiting-leave-dialog join-room-dialog" role="dialog" aria-modal="true"
+          aria-labelledby="join-room-title" @submit.prevent="submitJoinRoom"
+          @keydown.esc.stop.prevent="closeJoinRoom" @keydown.tab="trapJoinRoomFocus">
+          <h2 id="join-room-title">加入好友房</h2>
+          <div class="join-room-input-row">
+            <label for="join-room-input" class="visually-hidden">房号或邀请链接</label>
+            <input id="join-room-input" ref="joinRoomInputRef" v-model="joinRoomInput" maxlength="512"
+              data-testid="join-friend-room-input" placeholder="房号或邀请链接" autocomplete="off"
+              autocapitalize="off" :spellcheck="false" :aria-invalid="Boolean(joinRoomError)"
+              :aria-describedby="joinRoomError ? 'join-room-error' : undefined" @input="joinRoomError = ''" />
+            <button class="primary" type="submit" :disabled="startPending || !joinRoomInput.trim()">加入房间</button>
+          </div>
+          <p v-if="joinRoomError" id="join-room-error" class="error" role="alert">{{ joinRoomError }}</p>
+          <button ref="joinRoomCancelRef" class="ghost" type="button" @click="closeJoinRoom">取消</button>
+        </form>
+      </div>
+    </Teleport>
+
     <Teleport to=".layout">
       <div
         v-if="departureIntent"
@@ -461,19 +487,19 @@
           @keydown.tab="trapLeaveFocus"
         >
           <div class="leave-symbol" :class="{ dissolve: departureIntent === 'dissolve' }" aria-hidden="true">
-            {{ departureIntent === "dissolve" ? "散" : "↩" }}
+            {{ departureIntent === "dissolve" ? "散" : departureIntent === "remove" ? "!" : "↩" }}
           </div>
           <h2 id="waiting-leave-title">{{ departureDialogTitle }}</h2>
           <p id="waiting-leave-description">{{ leaveRoomDescription }}</p>
           <div class="waiting-leave-actions">
-            <button ref="leaveCancelButtonRef" type="button" data-testid="cancel-waiting-leave" @click="cancelLeaveRoom">继续等待</button>
+            <button ref="leaveCancelButtonRef" type="button" data-testid="cancel-waiting-leave" @click="cancelLeaveRoom">{{ departureIntent === "remove" ? "取消" : "继续等待" }}</button>
             <button
               class="danger"
               type="button"
-              :data-testid="departureIntent === 'dissolve' ? 'confirm-dissolve-room' : 'confirm-waiting-leave'"
+              :data-testid="departureIntent === 'dissolve' ? 'confirm-dissolve-room' : departureIntent === 'remove' ? 'confirm-remove-player' : 'confirm-waiting-leave'"
               @click="confirmDeparture"
             >
-              {{ departureIntent === "dissolve" ? "确认解散整桌" : "确认离开" }}
+              {{ departureIntent === "dissolve" ? "确认解散整桌" : departureIntent === "remove" ? "确认移出" : "确认离开" }}
             </button>
           </div>
         </section>
@@ -487,6 +513,7 @@ import { computed, nextTick, onUnmounted, ref, watch } from "vue";
 import CardComp from "./Card.vue";
 import TutorialEntryDialog from "./TutorialEntryDialog.vue";
 import { meldExamples } from "@/utils/cardExamples";
+import { parseFriendRoomInput } from "@/utils/friendRoomInput";
 import type { ScoringMode, TutorialTrack } from "@/types/game";
 
 type LobbyMode = {
@@ -499,6 +526,7 @@ type LobbyMode = {
 
 type LobbyPlayer = {
   clientId: string;
+  occupancyId?: string;
   seatIndex: number;
   name: string;
   isBot: boolean;
@@ -561,6 +589,7 @@ const emit = defineEmits<{
   start: [];
   "select-mode": [modeId: string];
   "start-tutorial": [track: TutorialTrack];
+  "join-friend-room": [roomId: string];
   "copy-invite": [];
   "share-invite": [];
   "show-invite-qr": [];
@@ -569,7 +598,7 @@ const emit = defineEmits<{
   "add-bot": [seatIndex: number];
   "fill-bots": [];
   "update-bot": [seatIndex: number, strength: number];
-  "remove-seat": [seatIndex: number];
+  "remove-seat": [seatIndex: number, occupancyId?: string];
   "leave-room": [];
   "dissolve-room": [];
   "set-scoring-mode": [mode: ScoringMode];
@@ -591,7 +620,53 @@ async function closeTutorialEntry() {
 }
 watch(() => props.modes.length, count => { if (!count) tutorialEntryOpen.value = false; });
 
-const departureIntent = ref<"leave" | "dissolve" | null>(null);
+const joinRoomOpen = ref(false);
+const joinRoomInput = ref("");
+const joinRoomError = ref("");
+const joinRoomButtonRef = ref<HTMLButtonElement | null>(null);
+const joinRoomInputRef = ref<HTMLInputElement | null>(null);
+const joinRoomCancelRef = ref<HTMLButtonElement | null>(null);
+
+async function openJoinRoom(): Promise<void> {
+  joinRoomError.value = "";
+  joinRoomOpen.value = true;
+  await nextTick();
+  joinRoomInputRef.value?.focus();
+}
+
+async function closeJoinRoom(): Promise<void> {
+  joinRoomOpen.value = false;
+  await nextTick();
+  joinRoomButtonRef.value?.focus();
+}
+
+function submitJoinRoom(): void {
+  if (!joinRoomOpen.value || props.startPending || !joinRoomInput.value.trim()) return;
+  const roomId = parseFriendRoomInput(joinRoomInput.value);
+  if (!roomId) {
+    joinRoomError.value = "请输入有效的好友房号，或粘贴完整邀请链接。";
+    joinRoomInputRef.value?.focus();
+    return;
+  }
+  joinRoomOpen.value = false;
+  emit("join-friend-room", roomId);
+}
+
+function trapJoinRoomFocus(event: KeyboardEvent): void {
+  const first = joinRoomInputRef.value;
+  const last = joinRoomCancelRef.value;
+  if (event.shiftKey && document.activeElement === first) {
+    event.preventDefault();
+    last?.focus();
+  } else if (!event.shiftKey && document.activeElement === last) {
+    event.preventDefault();
+    first?.focus();
+  }
+}
+
+const departureIntent = ref<"leave" | "dissolve" | "remove" | null>(null);
+const removeTarget = ref<Pick<LobbyPlayer, "occupancyId" | "seatIndex" | "name"> | null>(null);
+let removeTrigger: HTMLElement | null = null;
 const fillRequested = ref(false);
 const leaveButtonRef = ref<HTMLButtonElement | null>(null);
 const dissolveButtonRef = ref<HTMLButtonElement | null>(null);
@@ -606,6 +681,10 @@ const guestProfileOpen = ref(false);
 let fillRequestTimer: number | null = null;
 let focusStartAfterFillRequested = false;
 const leaveRoomDescription = computed(() => {
+  if (departureIntent.value === "remove" && removeTarget.value) {
+    const { seatIndex, name } = removeTarget.value;
+    return `将 ${seatNames[seatIndex]} 的「${name}」移出房间。对方会返回玩法选择，座位会空出来。`;
+  }
   if (departureIntent.value === "dissolve") {
     return "这会结束本桌的累计积分，并让所有牌友立即返回模式选择。这个操作不能撤销。";
   }
@@ -623,7 +702,9 @@ const leaveRoomDescription = computed(() => {
 const departureDialogTitle = computed(() =>
   departureIntent.value === "dissolve"
     ? "解散整张好友桌？"
-    : props.roomMode === "practice"
+    : departureIntent.value === "remove"
+      ? "移出这位牌友？"
+      : props.roomMode === "practice"
       ? "离开当前练习？"
       : props.roomMode === "match"
         ? "离开快速配桌？"
@@ -635,6 +716,16 @@ const seatSlots = computed(() =>
     player: props.players.find((player) => player.seatIndex === seatIndex) ?? null,
   })),
 );
+const showFriendSeatInstruction = computed(() => props.roomMode === "friends" && Boolean(props.roomId) && !props.mySeatId);
+const removeTargetStillSeated = computed(() => {
+  const target = removeTarget.value;
+  if (!props.isHost || !target?.occupancyId) return false;
+  const current = seatSlots.value[target.seatIndex]?.player;
+  return Boolean(current && !current.isConfiguredBot && current.occupancyId === target.occupancyId);
+});
+watch(removeTargetStillSeated, (present) => {
+  if (!present && departureIntent.value === "remove") void cancelLeaveRoom();
+});
 const emptySeatCount = computed(() => seatSlots.value.filter((slot) => !slot.player).length);
 const matchHumanCount = computed(
   () => props.players.filter((player) => !player.isConfiguredBot).length,
@@ -752,18 +843,44 @@ async function requestDissolveRoom(): Promise<void> {
   leaveCancelButtonRef.value?.focus();
 }
 
+async function requestRemovePlayer(player: LobbyPlayer, event: MouseEvent): Promise<void> {
+  if (!props.isHost || !player.occupancyId || !(event.currentTarget instanceof HTMLElement)) return;
+  removeTarget.value = { seatIndex: player.seatIndex, occupancyId: player.occupancyId, name: player.name };
+  removeTrigger = event.currentTarget;
+  departureIntent.value = "remove";
+  await nextTick();
+  leaveCancelButtonRef.value?.focus();
+}
+
 async function cancelLeaveRoom(): Promise<void> {
   if (!departureIntent.value) {
     return;
   }
-  const returnTarget = departureIntent.value === "dissolve" ? dissolveButtonRef.value : leaveButtonRef.value;
+  const returnTarget = departureIntent.value === "remove"
+    ? removeTrigger
+    : departureIntent.value === "dissolve" ? dissolveButtonRef.value : leaveButtonRef.value;
   departureIntent.value = null;
+  removeTarget.value = null;
+  removeTrigger = null;
   await nextTick();
-  returnTarget?.focus();
+  (returnTarget?.isConnected ? returnTarget : lobbyTitleRef.value)?.focus();
 }
 
 function confirmDeparture(): void {
   const intent = departureIntent.value;
+  if (intent === "remove") {
+    if (!removeTargetStillSeated.value || !removeTarget.value) {
+      void cancelLeaveRoom();
+      return;
+    }
+    const { seatIndex, occupancyId } = removeTarget.value;
+    departureIntent.value = null;
+    removeTarget.value = null;
+    removeTrigger = null;
+    emit("remove-seat", seatIndex, occupancyId);
+    void nextTick(() => lobbyTitleRef.value?.focus());
+    return;
+  }
   departureIntent.value = null;
   if (intent === "dissolve") {
     emit("dissolve-room");
@@ -790,6 +907,10 @@ async function closeGuestProfile(): Promise<void> {
 }
 
 function handleNavigationBack(): boolean {
+  if (joinRoomOpen.value) {
+    void closeJoinRoom();
+    return true;
+  }
   if (tutorialEntryOpen.value) {
     if (!props.startPending) void closeTutorialEntry();
     return true;
@@ -817,6 +938,7 @@ function trapGuestProfileFocus(event: KeyboardEvent): void {
 
 defineExpose({
   tutorialEntryOpen,
+  joinRoomOpen,
   handleNavigationBack,
   requestLeaveRoom,
 });
@@ -845,6 +967,42 @@ function trapLeaveFocus(event: KeyboardEvent): void {
 </script>
 
 <style scoped>
+.join-room-entry { justify-self: end; }
+.join-room-input-row .visually-hidden { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); overflow: hidden; }
+.join-room-mask {
+  position: absolute;
+  inset: 0;
+  z-index: 125;
+  display: grid;
+  place-items: center;
+  padding: .35rem;
+  background: rgba(var(--ui-page-rgb, 2, 6, 23), .76);
+}
+.join-room-dialog {
+  width: min(28rem, 100%);
+  max-height: 100%;
+  display: grid;
+  gap: .5rem;
+  padding: clamp(.4rem, var(--effective-vh, 1vh) * 3, 1rem);
+}
+.join-room-input-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: .4rem; }
+.join-room-input-row input {
+  min-width: 0;
+  min-height: 44px;
+  padding: .45rem;
+  font: inherit;
+  font-size: max(16px, 1em);
+  background: var(--ui-raised, #1e293b);
+  color: var(--ui-text, #f8fafc);
+  border: 1px solid var(--ui-border, #64748b);
+  border-radius: .5rem;
+}
+.join-room-dialog button { min-height: 44px; }
+.friend-seat-instruction {
+  margin: 0;
+  color: var(--ui-text, #e2e8f0);
+  font-size: max(0.875rem, var(--lobby-control-font, 14px));
+}
 .repository-link { display: flex; align-items: center; justify-content: center; min-height: 44px; padding: 8px 12px; color: var(--ui-accent-text); text-underline-offset: 3px; }
 .repository-link:focus-visible { outline: 2px solid currentColor; outline-offset: -2px; border-radius: 8px; }
 .lobby {

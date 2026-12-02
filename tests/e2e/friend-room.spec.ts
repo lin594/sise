@@ -215,7 +215,8 @@ test("host invites a friend, configures bots, and starts a shared game", async (
     await expect(guest.getByTestId("nickname-input")).toHaveCount(0);
     await expect(guest.getByTestId("seat-grid")).toBeVisible();
     await expect(guest.getByText("请选择一个写着“等待入座”的空座位；入座后等待房主开始。")).toBeVisible();
-    await expect(guest.getByTestId("lobby-start")).toHaveText("请先选择座位");
+    await expect(guest.getByTestId("lobby-start")).toHaveCount(0);
+    await expect(guest.getByTestId("friend-seat-instruction")).toContainText("空座位");
     await expect(guest.getByTestId("fill-bots")).toHaveCount(0);
     await guest.getByTestId("leave-waiting-room").click();
     await expect(guest.getByRole("dialog", { name: "离开当前好友房？" })).toContainText("你还没有入座，将返回游戏模式大厅。");
@@ -1077,3 +1078,35 @@ for (const action of ["copy", "share"] as const) {
     await expect(copyButton).toBeFocused();
   });
 }
+
+test("the host verifies the named seat occupant before removing a human", async ({ page: host, browser }) => {
+  await host.setViewportSize({ width: 568, height: 320 });
+  const guestContext = await browser.newContext();
+  const guest = await guestContext.newPage();
+  try {
+    await openFriendInvitation(host);
+    await openGameAs(guest, host.url(), "换座牌友");
+    await guest.getByTestId("claim-seat-1").click();
+    const remove = (seat: number) => host.getByTestId(`seat-${seat}`).getByRole("button", { name: "移出玩家" });
+    const dialog = host.getByRole("dialog", { name: "移出这位牌友？" });
+    await remove(1).click();
+    await expect(dialog).toContainText("B位（2号） 的「换座牌友」");
+    await expect(dialog.getByRole("button", { name: "取消" })).toBeFocused();
+    await host.keyboard.press("Shift+Tab");
+    await expect(dialog.getByTestId("confirm-remove-player")).toBeFocused();
+    await host.keyboard.press("Escape");
+    await expect(remove(1)).toBeFocused();
+    await expect(guest.getByTestId("seat-1")).toContainText("你");
+
+    await remove(1).click();
+    await guest.getByTestId("claim-seat-2").click();
+    await expect(dialog).toHaveCount(0);
+    await expect(guest.getByTestId("seat-2")).toContainText("你");
+    await remove(2).click();
+    await dialog.getByTestId("confirm-remove-player").click();
+    await expect(guest.getByRole("heading", { name: "选一种玩法" })).toBeVisible();
+    await expect(host.getByTestId("claim-seat-2")).toBeVisible();
+  } finally {
+    await guestContext.close();
+  }
+});

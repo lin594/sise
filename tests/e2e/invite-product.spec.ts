@@ -33,3 +33,43 @@ for (const viewport of [{width:568,height:320},{width:375,height:667}]) test(`in
     await expect(host.getByTestId('scoring-mode-card')).toBeVisible();
   } finally { await hostContext.close(); await guestContext.close(); }
 });
+
+for (const viewport of [{ width: 375, height: 667 }, { width: 568, height: 320 }]) {
+  test(`room code from the lobby reaches a full friend room at ${viewport.width}×${viewport.height}`, async ({ browser, page }, info) => {
+    const hostContext = await browser.newContext();
+    const host = await hostContext.newPage();
+    try {
+      await openGameAs(host, "/", "在线房主");
+      await host.getByTestId("mode-friends").click();
+      await host.getByTestId("fill-bots").click();
+      const roomId = new URL(host.url()).searchParams.get("roomId");
+      expect(roomId).toBeTruthy();
+
+      await page.setViewportSize(viewport);
+      await openGameAs(page, "/", "桌面应用牌友");
+      await page.getByTestId("join-friend-room").click();
+      const input = page.getByTestId("join-friend-room-input");
+      const submit = page.getByRole("button", { name: "加入房间" });
+      await expect(input).toBeFocused();
+      await input.fill("https://example.org/not-an-invite");
+      await submit.click();
+      await expect(page.getByRole("alert")).toContainText("有效的好友房号");
+      await input.fill(viewport.width === 375 ? roomId! : new URL(`/invite/${roomId}`, host.url()).href);
+      await expect(input).toBeInViewport({ ratio: 1 });
+      await expect(submit).toBeInViewport({ ratio: 1 });
+      await page.screenshot({ path: info.outputPath("join-friend-room.png") });
+      await submit.click();
+      await expect(page.getByRole("heading", { name: "座位已满，等待房主安排" })).toBeVisible();
+      await expect(page.getByTestId("friend-seat-instruction")).toContainText("可请房主移除一位电脑");
+      await expect(page.getByTestId("lobby-start")).toHaveCount(0);
+      await host.getByTestId("bot-settings-1").click();
+      await host.getByTestId("seat-1").getByRole("button", { name: "移除机器人" }).click();
+      await expect(page.getByRole("heading", { name: "请先选择座位" })).toBeVisible();
+      await page.getByTestId("claim-seat-1").click();
+      await expect(page.getByTestId("lobby-ready")).toBeEnabled();
+      await expect(host.getByTestId("seat-1")).toContainText("桌面应用牌友");
+    } finally {
+      await hostContext.close();
+    }
+  });
+}
