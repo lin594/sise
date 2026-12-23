@@ -8,7 +8,7 @@ test("长辈版可以在大厅开启，在设置里关闭，原有显示偏好�
   await page.setViewportSize({ width: 844, height: 390 });
   await page.addInitScript(key => {
     if (!localStorage.getItem(key)) localStorage.setItem(key, JSON.stringify({
-      skin: "licheng-water", ownCards: "long", tableCards: "long", handLayout: "single", tableLayout: "classic",
+      skin: "licheng-water", ownCards: "long", tableCards: "long", handLayout: "single", tableLayout: "classic", showCardColorAssist: true,
     }));
   }, preferencesKey);
   await page.goto("/");
@@ -24,8 +24,9 @@ test("长辈版可以在大厅开启，在设置里关闭，原有显示偏好�
   await setting.click();
   await page.reload();
   await expect(entry).toHaveAttribute("aria-pressed", "false");
+  await expect(page.locator("main.layout")).toHaveAttribute("data-card-color-assist", "true");
   expect(await page.evaluate(key => JSON.parse(localStorage.getItem(key)!), preferencesKey)).toMatchObject({
-    seniorMode: false, skin: "licheng-water", ownCards: "long", tableCards: "long", handLayout: "single", tableLayout: "classic",
+    seniorMode: false, skin: "licheng-water", ownCards: "long", tableCards: "long", handLayout: "single", tableLayout: "classic", showCardColorAssist: true,
   });
 });
 
@@ -39,6 +40,7 @@ test("长辈版放大实际牌桌，二十张手牌在手机上可翻到末张�
   await expect(page.getByTestId("action-chi")).toBeEnabled();
   const entry = page.getByTestId("senior-mode-entry");
   await entry.click();
+  await expect(page.locator("main.layout")).toHaveAttribute("data-card-color-assist", "true");
   for (const [width, height] of [[844, 390], [568, 320], [1440, 900]]) {
     await page.setViewportSize({ width, height });
     await expect(page.locator("main.layout")).toHaveAttribute("data-effective-viewport", `${width}x${height}`);
@@ -55,6 +57,11 @@ test("长辈版放大实际牌桌，二十张手牌在手机上可翻到末张�
         return { w: r.width, h: r.height, font: parseFloat(getComputedStyle(el).fontSize), insideFelt: r.top >= table.top - 1 && r.bottom <= table.bottom + 1, inside: r.top >= box.top - 1 && r.bottom <= box.bottom + 1 };
       };
       const handCards = [...board.querySelectorAll(".hand-card")];
+      const readableSeal = (face: Element) => {
+        const glyph = face.querySelector(".text-top")!.getBoundingClientRect();
+        const seal = face.querySelector(".color-seal")!.getBoundingClientRect();
+        return seal.height > 0 && (seal.top >= glyph.bottom - 1 || seal.left >= glyph.right - 1);
+      };
       const handRegions = [".hand", ".hand-viewport", ".self-hand-card"].map(s => board.querySelector(s)!.getBoundingClientRect());
       const allHandHeightsFit = handCards.every(card => {
         const r = card.getBoundingClientRect();
@@ -62,6 +69,7 @@ test("长辈版放大实际牌桌，二十张手牌在手机上可翻到末张�
       });
       return {
         allHandHeightsFit,
+        sealFits: readableSeal(handCards[0]) && readableSeal(board.querySelector(".response-card-face")!),
         hand: read(".hand-card"), handInk: read(".hand-card .text-top"), target: read(".response-card-face"),
         targetInk: read(".response-card-face .text-top"), name: read(".player-left .seat-name"),
         count: read(".player-left .hand-count-badge"), chi: read("[data-testid=action-chi]"),
@@ -73,6 +81,7 @@ test("长辈版放大实际牌桌，二十张手牌在手机上可翻到末张�
       expect(m.hand.h).toBeGreaterThanOrEqual(48);
       expect(m.hand.inside).toBe(true);
       expect(m.allHandHeightsFit).toBe(true);
+      expect(m.sealFits).toBe(true);
       expect(m.handInk.font).toBeGreaterThanOrEqual(30);
       expect(m.target.w).toBeGreaterThanOrEqual(44);
       expect(m.target.insideFelt).toBe(true);
@@ -99,6 +108,7 @@ test("长辈版放大实际牌桌，二十张手牌在手机上可翻到末张�
   await entry.click();
   await expect(hand.first().locator(".card")).toHaveAttribute("data-card-mode", "long");
   await expect(page.locator(".hand-viewport.single-line")).toBeVisible();
+  await expect(page.locator("main.layout")).toHaveAttribute("data-card-color-assist", "false");
 });
 
 for (const [width, height] of [[568, 320], [320, 568]]) {
@@ -128,5 +138,31 @@ for (const [width, height] of [[568, 320], [320, 568]]) {
     await expect.poll(() => page.evaluate(() => sessionStorage.getItem("senior-install-prompted"))).toBe("true");
     await entry.click();
     await expect(entry).toHaveAttribute("aria-pressed", "false");
+  });
+}
+
+for (const enable of [true, false]) {
+  test(`首次开启长辈版可选择语音，${enable ? "开启" : "暂不开启"}后不会重复询问`, async ({ page }, info) => {
+    await page.setViewportSize({ width: 568, height: 320 });
+    await page.addInitScript(() => {
+      Object.defineProperty(window, "SpeechSynthesisUtterance", { configurable: true, value: class {} });
+      Object.defineProperty(window, "speechSynthesis", { configurable: true, value: { cancel() {} } });
+    });
+    await page.goto("/");
+    const entry = page.getByTestId("senior-mode-entry");
+    const offer = page.getByTestId("senior-voice-offer");
+    await entry.focus();
+    await entry.press("Enter");
+    await expect(entry).toBeFocused();
+    await expect(offer).toBeVisible();
+    await page.screenshot({ path: info.outputPath("senior-voice-offer-568x320.png") });
+    await offer.getByRole("button", { name: enable ? "开启语音" : "暂不开启", exact: true }).click();
+    await expect(entry).toBeFocused();
+    await expect(offer).toHaveCount(0);
+    await expect.poll(() => page.evaluate(key => JSON.parse(localStorage.getItem(key)!).spokenTurnGuidance, preferencesKey)).toBe(enable);
+    await page.reload();
+    await entry.click();
+    await entry.click();
+    await expect(offer).toHaveCount(0);
   });
 }

@@ -178,6 +178,16 @@ test("room emits numbered lesson progress and only the declaration stage that ac
     assert.equal(lesson[0]?.id, lesson[2]?.id);
     const declarations = captured.filter(event => event.name === "declaration_result");
     assert.deepEqual(declarations.map(event => [event.declarationStage, event.outcome]), [["fish", "ready"], ["kong", "failed"]]);
+
+    room.state.phase = "declaring";
+    room.state.declareEndsAt = Date.now() + 1_000;
+    player.declaredReady = false;
+    player.declarationStep = "fish";
+    player.isConfiguredBot = false;
+    player.isBot = true;
+    room.submitFishDeclaration("A", { fishCardIds: [] });
+    await new Promise<void>(resolve => setImmediate(resolve));
+    assert.equal(captured.filter(event => event.name === "declaration_result").length, 2);
     assert.equal(analytics.status().dropped, 1);
     assert.doesNotMatch(JSON.stringify(captured), /teaching-test|fish_1|kong_1|gp_a/);
   } finally {

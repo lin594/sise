@@ -12,7 +12,12 @@ const sensitiveText = [
   /(?:^|\D)\d{17}[\dx](?!\d)/i,
   /(?:\d{1,3}\.){3}\d{1,3}/,
   /(?:[a-f\d]{0,4}:){3,}[a-f\d]{0,4}/i,
-  /(?:roomid|playertoken|profiletoken|hostkey|privatehand|房号|昵称|姓名|联系方式|手机号|电话|身份证|账号|手牌(?:列表)?)\s*[:=]/i,
+  /(?:playertoken|profiletoken|hostkey|privatehand)\s*[:=]/i,
+  /(?:roomid|房号)\s*[:=]\s*[a-z\d_-]{3,}/i,
+  /(?:联系方式|手机号|电话|账号|微信号?|qq)\s*[:=]\s*(?:\+?\d[\d -]{4,}|[a-z\d_.-]{3,})/i,
+  /身份证(?:号)?\s*[:=]\s*[\dx]{6,}/i,
+  /(?:昵称|姓名)\s*[:=]\s*(?:[a-z\d_.-]{2,}|(?![^\n，,。；;]*(?:修改|输入|显示|遮挡|键盘|按钮|入口|字|框|卡|慢|错|没|不|太|无法|不能))[\u4e00-\u9fff·]{2,4}(?:$|[，,。；;\s]))/i,
+  /(?:手牌(?:列表)?)\s*[:=]\s*[^\n]*(?:[红紅绿綠黄黃白]\s*[帥帅將将仕士相象俥车車傌马馬炮砲包兵卒]|金(?:条)?\s*[公侯伯子男]|(?:red|green|yellow|white|gold)_[a-z]+|[\[{])/i,
 ];
 
 function parseFeedback(body: unknown): Feedback | "sensitive_text" | "invalid_feedback" {

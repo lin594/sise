@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { emitProductEvent } from "../analytics/runtime.js";
 
 
@@ -388,7 +389,7 @@ export class FourColorGameRoom extends Room<{ state: GameState }> {
       this.handleUpdateBot(client, payload);
     });
 
-    this.onMessage("remove_seat", (client, payload: { seatIndex?: number }) => {
+    this.onMessage("remove_seat", (client, payload: { seatIndex?: number; occupancyId?: string }) => {
       this.handleRemoveSeat(client, payload);
     });
 
@@ -765,6 +766,9 @@ export class FourColorGameRoom extends Room<{ state: GameState }> {
     this.pendingPresentationEnd = privateState.pendingPresentationEnd ?? null;
     const cloneCards = (cards: Card[]) => cards.map((card) => ({ ...card }));
     this.roomIdleExpiresAt = privateState.roomIdleExpiresAt;
+    if (this.state.roomMode === "friends") {
+      for (const player of this.state.players.values()) player.occupancyId ||= randomUUID();
+    }
     this.deck = cloneCards(privateState.deck);
     this.playerHands = new Map(
       privateState.playerHands.map(([seatId, cards]) => [seatId, cloneCards(cards)]),
@@ -1181,6 +1185,7 @@ export class FourColorGameRoom extends Room<{ state: GameState }> {
       this.playerOrder = this.playerOrder.filter((id) => id !== currentSeatId);
       player.clientId = targetSeatId;
       player.seatIndex = seatIndex;
+      player.occupancyId = randomUUID();
       this.state.players.set(targetSeatId, player);
       this.playerHands.set(targetSeatId, hand);
       this.baseNameBySeat.set(targetSeatId, baseName);
@@ -1210,6 +1215,7 @@ export class FourColorGameRoom extends Room<{ state: GameState }> {
       this.baseNameBySeat.set(targetSeatId, name);
     }
 
+    if (!player.occupancyId) player.occupancyId = randomUUID();
     player.name = this.baseNameBySeat.get(targetSeatId) || requestedName;
     if (currentSeatId !== targetSeatId) {
       player.lobbyReady = false;
@@ -1270,6 +1276,7 @@ export class FourColorGameRoom extends Room<{ state: GameState }> {
     bot.isBot = true;
     bot.isConfiguredBot = true;
     bot.botStrength = this.normalizeBotStrength(payload?.strength);
+    bot.occupancyId = randomUUID();
     bot.connected = false;
     this.state.players.set(seatId, bot);
     this.playerHands.set(seatId, []);
@@ -1353,7 +1360,7 @@ export class FourColorGameRoom extends Room<{ state: GameState }> {
     this.broadcastAvailableActions();
   }
 
-  private handleRemoveSeat(client: Client, payload: { seatIndex?: number }): void {
+  private handleRemoveSeat(client: Client, payload: { seatIndex?: number; occupancyId?: string }): void {
     if (this.state.phase !== "waiting" || this.state.roomMode !== "friends") {
       this.sendLobbyError(client, "not_friend_waiting", "只有好友房等待阶段可以移除座位成员。");
       return;
@@ -1364,12 +1371,18 @@ export class FourColorGameRoom extends Room<{ state: GameState }> {
     }
     const seatIndex = this.normalizeSeatIndex(payload?.seatIndex);
     const seatId = seatIndex === null ? "" : this.seatIdForIndex(seatIndex);
-    if (!seatId || !this.state.players.has(seatId)) {
+    const player = seatId ? this.state.players.get(seatId) : undefined;
+    if (!player) {
       this.sendLobbyError(client, "empty_seat", "该座位当前为空。");
       return;
     }
     if (seatId === this.state.hostPlayerId) {
       this.sendLobbyError(client, "cannot_remove_host", "不能移除当前房主。");
+      return;
+    }
+    const occupancyId = payload?.occupancyId;
+    if (occupancyId ? occupancyId !== player.occupancyId : !player.isConfiguredBot) {
+      this.sendLobbyError(client, "seat_occupant_changed", "请核对当前座位上的牌友，重新确认移出。");
       return;
     }
     this.removeSeat(seatId, true);
@@ -1983,7 +1996,7 @@ export class FourColorGameRoom extends Room<{ state: GameState }> {
     if ((mode !== "match" && mode !== "friends") || this.state.declareEndsAt <= 0) return;
     const player = this.state.players.get(seatId);
     const stage = player?.declarationStep;
-    if (player?.isConfiguredBot || player?.isAutoPlay || (stage !== "fish" && stage !== "kong")) return;
+    if (player?.isConfiguredBot || player?.isBot || player?.isAutoPlay || (stage !== "fish" && stage !== "kong")) return;
     const token = this.profileTokenBySeat.get(seatId);
     if (token) emitProductEvent({
       name: "declaration_result", id: `${this.roomId}_${this.state.completedRounds + 1}_${seatId}`,
@@ -3804,6 +3817,7 @@ export class FourColorGameRoom extends Room<{ state: GameState }> {
           pendingFishGroupSizes: Array.from(player.pendingFishGroupSizes),
           declaredReady: player.declaredReady,
           lobbyReady: player.lobbyReady,
+          occupancyId: player.occupancyId,
           isBot: player.isBot,
           isAutoPlay: player.isAutoPlay,
           isConfiguredBot: player.isConfiguredBot,

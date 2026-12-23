@@ -42,6 +42,10 @@ test("feedback accepts only its fixed fields and strips the transport envelope f
       { category: "rules", message: "牌局凭证 pt_0123456789abcdef" },
       { category: "rules", message: "房间地址 https://example.test/invite/example" },
       { category: "rules", message: "我的手牌：紅砲 紅兵" },
+      { category: "rules", message: "roomId: abc123" },
+      { category: "rules", message: "房号：A1B2C3" },
+      { category: "other", message: "姓名：张三" },
+      { category: "other", message: "昵称: player_01" },
       { category: "blocked", message: "手机号：１３９００００００００" },
       { category: "other", message: "地址 192.0.2.10" },
     ];
@@ -69,9 +73,19 @@ test("feedback accepts only its fixed fields and strips the transport envelope f
     assert.equal(accepted.headers.get("cache-control"), "no-store");
     assert.deepEqual(await accepted.json(), { ok: true });
     assert.equal((await post(url, { category: "rules" })).status, 201);
+    const chineseColonFeedback = [
+      { category: "text-size", message: "手牌：翻页时字太小。" },
+      { category: "blocked", message: "昵称：修改时键盘遮挡。" },
+      { category: "other", message: "房号：入口不好找。" },
+    ];
+    for (const entry of chineseColonFeedback) {
+      const response = await post(url, entry);
+      assert.equal(response.status, 201, JSON.stringify(entry));
+    }
     assert.deepEqual(saved, [
       { category: "text-size", message: "横屏时牌字太小。\n请加大。" },
       { category: "rules", message: "" },
+      ...chineseColonFeedback,
     ]);
     assert.equal((await fetch(`${url}/feedback`)).status, 404);
   });

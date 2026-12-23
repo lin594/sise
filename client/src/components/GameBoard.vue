@@ -530,7 +530,10 @@
           aria-atomic="true"
         >
           <strong>{{ quickPhraseSpeakerName }}</strong>
-          <span>{{ quickPhrase.text }}</span>
+          <div class="quick-phrase-copy">
+            <span>{{ quickPhrase.text }}</span>
+            <small v-if="quickPhrase.gloss">{{ quickPhrase.gloss }}</small>
+          </div>
         </div>
       </Transition>
 
@@ -599,7 +602,11 @@
         <span
           v-if="showDecisionClock"
           class="fixed-clock"
-          :class="{ urgent: /^\d+秒$/.test(fixedClockText) && parseInt(fixedClockText) <= 5 }"
+          :class="{
+            urgent: /^\d+秒$/.test(fixedClockText) && parseInt(fixedClockText) <= 5,
+            waiting: fixedClockText === collectiveWaitingText,
+            'waiting-motion': fixedClockText === collectiveWaitingText && !reducedTableMotion,
+          }"
           data-testid="decision-countdown"
         >{{ fixedClockText }}</span>
       </div>
@@ -666,7 +673,7 @@
 
     <Transition name="quick-phrase">
       <div
-        v-if="flowStatusText"
+        v-if="flowStatusText && !discardProtectionMessage"
         class="self-flow-toast"
         data-testid="decision-status"
         role="status"
@@ -676,6 +683,15 @@
 
       </div>
     </Transition>
+
+    <div
+      class="self-flow-toast discard-protection-status"
+      :class="{ 'discard-protection-visible': discardProtectionMessage }"
+      data-testid="discard-protection-status"
+      role="status"
+      aria-live="polite"
+      aria-atomic="true"
+    >{{ discardProtectionMessage }}</div>
 
     <section v-if="listeningDetailsOpen && listeningDetailWaits.length" id="listening-details" ref="listeningDetailsRef"
       class="listening-details" role="region" :aria-label="listeningDetailTitle" data-testid="listening-details"
@@ -767,7 +783,7 @@
               :aria-pressed="chiSelectionDraftActive ? selectedChiCardIds.includes(card.id) : selectedDiscardCardId === card.id"
               :aria-label="isDealConcealedCard(card.id) ? undefined : handCardAccessibleLabel(card)"
               :tabindex="isDealConcealedCard(card.id) ? -1 : undefined"
-              :disabled="isDealConcealedCard(card.id) || !canSelectHandCard(card) || Boolean(discardingCardId)"
+              :disabled="isDealConcealedCard(card.id) || Boolean(discardingCardId) || (!canSelectHandCard(card) && !canExplainDiscardProtection(card))"
               @click="selectHandCard(card.id)"
               @dblclick.prevent="ensureHandCardSelected(card.id)"
             >
@@ -859,7 +875,7 @@ import type {
   TableTransition,
   TableLocation,
 } from "@/types/game";
-import { visibleDecisionEndsAt } from "@/utils/decisionClock";
+import { collectiveCountdownText, collectiveWaitingText, publicCollectiveCountdown } from "@/utils/decisionClock";
 import { getCardAccessibleText, getCardLabelText } from "@/utils/cardText";
 import {
   getDisplayedTurnPlayerId,
@@ -953,7 +969,7 @@ const props = defineProps<{
   showCardColorAssist?: boolean;
   viewportTransformed?: boolean;
   viewportTransformKey?: string;
-  quickPhrase?: { seatId: string; phraseId: string; text: string; sequence: number } | null;
+  quickPhrase?: { seatId: string; phraseId: string; text: string; gloss?: string; sequence: number } | null;
 }>();
 
 const emit = defineEmits<{
@@ -1029,6 +1045,7 @@ const quickPhraseSpeakerName = computed(() => {
 });
 const discardingCardId = ref<string | null>(null);
 const selectedDiscardCardId = ref<string | null>(null);
+const discardProtectionMessage = ref("");
 const selectedChiCardIds = ref<string[]>([]);
 const chiDraftCleared = ref(false);
 const chiAutoSelectionBlockedKey = ref("");
@@ -1925,13 +1942,12 @@ const latestSeatAction = computed<{ actorId: string; label: string } | null>(() 
 const publicCollectiveSeconds = computed<number | null>(() => {
   if (props.state?.phase !== "playing" || props.state?.responsePhase !== "collective" || Number(props.state?.responseEndsAt ?? 0) <= 0) return null;
   const endsAt = Number(props.decisionTimerEndsAt || props.state.responseEndsAt);
-  const visibleEnd = visibleDecisionEndsAt("collective", endsAt, Number(props.decisionTimerTotalMs ?? 0));
   const time = nowMs.value + Number(props.state.presentationClockOffsetMs ?? 0);
-  return Math.max(0, Math.min(3, Math.ceil((visibleEnd - time) / 1000)));
+  return publicCollectiveCountdown(endsAt, Number(props.decisionTimerTotalMs ?? 0), time);
 });
 const fixedClockText = computed(() => {
   if (effectiveInteractionPausedMessage.value || !['playing', 'declaring'].includes(props.state?.phase)) return '—';
-  if (publicCollectiveSeconds.value !== null) return `${publicCollectiveSeconds.value}秒`;
+  if (publicCollectiveSeconds.value !== null) return collectiveCountdownText(publicCollectiveSeconds.value);
   if (props.decisionUntimed) return '不限时';
   const deadline = Number(props.decisionTimerEndsAt ?? 0);
   const time = nowMs.value + Number(props.state?.presentationClockOffsetMs ?? 0);
@@ -1994,7 +2010,7 @@ const selectedPreviewAccessibleLabel = computed(() => {
 });
 
 const seatCountdownSeconds = computed<number | null>(() => {
-  if (publicCollectiveSeconds.value !== null) return publicCollectiveSeconds.value;
+  if (publicCollectiveSeconds.value !== null) return publicCollectiveSeconds.value || null;
   if (
     /^DEALER\s+\S+/.test(String(props.state?.lastAction ?? "")) &&
     Number(props.state?.responseEndsAt ?? 0) > nowMs.value
@@ -2291,14 +2307,23 @@ function isDiscardProtectedCard(card: Card): boolean {
     (canDiscard.value && props.legalDiscardCardIds !== undefined && !props.legalDiscardCardIds.includes(card.id));
 }
 
+function canExplainDiscardProtection(card: Card): boolean {
+  return canDiscard.value && !chiSelectionDraftActive.value && isDiscardProtectedCard(card);
+}
+
 function selectDiscardCard(cardId: string): void {
-  if (discardingCardId.value) {
-    return;
-  }
+  if (discardingCardId.value) return;
   const picked = props.privateHand.find((card) => card.id === cardId);
-  if (!picked || !canPreselectDiscardCard(picked)) {
+  if (!picked) return;
+  if (canExplainDiscardProtection(picked)) {
+    selectedDiscardCardId.value = null;
+    discardProtectionMessage.value = picked.type === "jiang" || picked.color === "gold"
+      ? "将牌和金条不能当普通弃牌打出"
+      : `本局须保 ${selfPlayer.value?.declaredKongs ?? 0} 坎，打出这张会低于须保留的坎数`;
     return;
   }
+  if (!canPreselectDiscardCard(picked)) return;
+  discardProtectionMessage.value = "";
   selectedDiscardCardId.value = selectedDiscardCardId.value === cardId ? null : cardId;
 }
 
@@ -3259,6 +3284,7 @@ watch(
 );
 watch(selfIdentityRef, observeSelfNameFit);
 watch(() => props.decisionKey, () => closeListeningDetails());
+watch([() => props.decisionKey, canDiscard], () => { discardProtectionMessage.value = ""; });
 watch(listeningDetailWaits, (waits) => {
   if (!waits.length) closeListeningDetails();
 });
@@ -5750,6 +5776,21 @@ watch(() => [props.tableLayout, props.tableCardMode, props.ownCardMode, flights.
   white-space: nowrap;
 }
 
+.fixed-clock.waiting {
+  letter-spacing: -0.025em;
+  border-color: var(--ui-accent-text, #7dd3fc);
+  color: var(--ui-accent-text, #7dd3fc);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .fixed-clock.waiting-motion { animation: waiting-clock 1.6s ease-in-out infinite alternate; }
+
+  @keyframes waiting-clock {
+    from { box-shadow: inset 0 0 0 0 transparent; }
+    to { box-shadow: inset 0 0 0 2px rgba(var(--ui-accent-rgb, 125, 211, 252), 0.38); }
+  }
+}
+
 .fixed-clock.urgent {
   border-color: #fb7185;
   background: var(--ui-raised, #9f1239);
@@ -5815,6 +5856,20 @@ watch(() => [props.tableLayout, props.tableCardMode, props.ownCardMode, flights.
   line-height: 1.25;
   text-align: center;
   pointer-events: none;
+}
+
+.discard-protection-status {
+  z-index: 14;
+}
+
+.discard-protection-status:not(.discard-protection-visible) {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  border: 0;
+  clip-path: inset(50%);
+  overflow: hidden;
 }
 
 .quick-phrase-enter-active,
@@ -6086,15 +6141,24 @@ watch(() => [props.tableLayout, props.tableCardMode, props.ownCardMode, flights.
 }
 
 .quick-phrase-toast strong {
-  flex: 0 0 auto;
-  color: var(--ui-accent-text, #0369a1);
-}
-
-.quick-phrase-toast span {
-  min-width: 0;
+  max-width: 35%;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  color: var(--ui-accent-text, #0369a1);
+}
+
+.quick-phrase-copy {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.quick-phrase-copy small {
+  display: block;
+  margin-top: 0.12rem;
+  color: var(--ui-muted, #475569);
+  font-size: max(0.8125rem, 13px);
+  font-weight: 600;
 }
 
 .table-notice-toast {
@@ -6271,7 +6335,14 @@ watch(() => [props.tableLayout, props.tableCardMode, props.ownCardMode, flights.
 .board[data-table-layout="classic"] .player-top .seat-identity-meta { flex-wrap: nowrap; }
 .board[data-table-layout="classic"] .flow-top-left { justify-self: start; margin-left: 0; }
 .board[data-table-layout="classic"] .flow-top-right { justify-self: end; margin-right: 0; }
-.declaration-guidance-anchor { grid-area: center; align-self: start; justify-self: center; z-index: 21; width: min(100%, 25rem); pointer-events: none; }
+.declaration-guidance-anchor {
+  position: absolute;
+  inset: auto 0 0.35rem;
+  z-index: 21;
+  width: min(calc(100% - 1rem), 23rem);
+  margin-inline: auto;
+  pointer-events: none;
+}
 .board.dealer-ceremony-active { grid-template-rows: minmax(0, 1fr) 0 0; gap: 0; }
 .board.dealer-ceremony-active > .self-hand-card { visibility: hidden; min-height: 0; padding: 0; border: 0; overflow: hidden; }
 @media (max-width: 960px), (max-height: 500px) {

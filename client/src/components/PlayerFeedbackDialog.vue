@@ -1,15 +1,25 @@
 <template>
-  <dialog ref="dialog" aria-labelledby="feedback-title" data-testid="feedback-dialog"
-    @cancel.prevent="close" @click.self="closeOnBackdrop">
-    <form @submit.prevent="submitFeedback">
+  <div class="feedback-mask" data-testid="feedback-mask" @click.self="close">
+    <form
+      ref="dialogRef"
+      class="feedback-dialog"
+      data-testid="feedback-dialog"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="feedback-title"
+      tabindex="-1"
+      @submit.prevent="submitFeedback"
+      @keydown.esc.stop.prevent="close"
+      @keydown.tab="trapFocus"
+    >
       <header>
         <h2 id="feedback-title">反馈游戏体验</h2>
         <button class="ghost" type="button" aria-label="关闭反馈" @click="close">关闭</button>
       </header>
-      <p v-if="sent" ref="result" role="status" tabindex="-1">反馈已收到，谢谢你。</p>
+      <p v-if="sent" ref="resultRef" role="status" tabindex="-1">反馈已收到，谢谢你。</p>
       <div v-else class="feedback-fields">
         <label for="feedback-category">遇到了什么？</label>
-        <select id="feedback-category" v-model="category" required autofocus>
+        <select id="feedback-category" ref="categoryRef" v-model="category" required>
           <option disabled value="">请选择</option>
           <option v-for="item in categories" :key="item.value" :value="item.value">{{ item.label }}</option>
         </select>
@@ -24,12 +34,14 @@
         <a class="developer-link" href="https://github.com/lin594/sise" target="_blank" rel="noopener noreferrer" data-testid="repository-link">开发者入口 · GitHub ↗</a>
       </footer>
     </form>
-  </dialog>
+  </div>
 </template>
 
 <script setup lang="ts">
 import { nextTick, onMounted, onUnmounted, ref } from "vue";
 import { BACKEND_HTTP_URL } from "@/config/backend";
+
+const FOCUSABLE_SELECTOR = "button:not([disabled]), select:not([disabled]), textarea:not([disabled]), a[href]";
 
 const emit = defineEmits<{ close: [] }>();
 const categories = [
@@ -38,23 +50,73 @@ const categories = [
   { value: "blocked", label: "操作卡住" },
   { value: "other", label: "其他建议" },
 ];
-const dialog = ref<HTMLDialogElement>();
-const result = ref<HTMLElement>();
+const dialogRef = ref<HTMLFormElement>();
+const categoryRef = ref<HTMLSelectElement>();
+const resultRef = ref<HTMLElement>();
 const category = ref("");
 const message = ref("");
 const error = ref("");
 const sent = ref(false);
 const sending = ref(false);
 let request: AbortController | null = null;
-onMounted(() => dialog.value?.showModal());
-onUnmounted(() => request?.abort());
+
+function getFocusableControls(): HTMLElement[] {
+  return dialogRef.value
+    ? Array.from(dialogRef.value.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR))
+    : [];
+}
+
+function keepFocusInside(event: FocusEvent): void {
+  const root = dialogRef.value;
+  if (!root) return;
+  if (event.target instanceof Node && root.contains(event.target)) return;
+  (getFocusableControls()[0] ?? root).focus({ preventScroll: true });
+}
+
+function handleWindowKeydown(event: KeyboardEvent): void {
+  if (event.key === "Escape") {
+    event.preventDefault();
+    event.stopPropagation();
+    close();
+  }
+}
+
+function trapFocus(event: KeyboardEvent): void {
+  const root = dialogRef.value;
+  if (!root) return;
+  const controls = getFocusableControls();
+  if (!controls.length) {
+    event.preventDefault();
+    root.focus({ preventScroll: true });
+    return;
+  }
+  const first = controls[0]!;
+  const last = controls[controls.length - 1]!;
+  const active = document.activeElement;
+  if (event.shiftKey) {
+    if (active === first || active === root || (active instanceof Node && !root.contains(active))) {
+      event.preventDefault();
+      last.focus({ preventScroll: true });
+    }
+  } else if (active === last || (active instanceof Node && !root.contains(active))) {
+    event.preventDefault();
+    first.focus({ preventScroll: true });
+  }
+}
+
+onMounted(() => {
+  document.addEventListener("focusin", keepFocusInside, true);
+  window.addEventListener("keydown", handleWindowKeydown);
+  void nextTick(() => categoryRef.value?.focus({ preventScroll: true }));
+});
+
+onUnmounted(() => {
+  document.removeEventListener("focusin", keepFocusInside, true);
+  window.removeEventListener("keydown", handleWindowKeydown);
+  request?.abort();
+});
 
 function close(): void { emit("close"); }
-
-function closeOnBackdrop(event: MouseEvent): void {
-  const bounds = dialog.value?.getBoundingClientRect();
-  if (bounds && (event.clientX < bounds.left || event.clientX > bounds.right || event.clientY < bounds.top || event.clientY > bounds.bottom)) close();
-}
 
 async function submitFeedback(): Promise<void> {
   if (sending.value || !category.value) return;
@@ -74,7 +136,7 @@ async function submitFeedback(): Promise<void> {
     if (response.ok) {
       sent.value = true;
       await nextTick();
-      result.value?.focus();
+      resultRef.value?.focus({ preventScroll: true });
     } else {
       const payload = await response.json().catch(() => null);
       error.value = typeof payload?.message === "string" ? payload.message : "暂时无法提交，请稍后重试。";
@@ -90,34 +152,59 @@ async function submitFeedback(): Promise<void> {
 </script>
 
 <style scoped>
-dialog {
-  width:min(28rem,calc(100% - 1rem));
-  max-height:calc(var(--effective-viewport-height,100dvh) - 1rem);
-  padding:clamp(.5rem,3vw,1rem);
-  border:1px solid var(--ui-border,#64748b);
-  border-radius:.8rem;
-  background:var(--ui-panel,#162034);
-  color:var(--ui-text,#f8fafc);
-  overflow:hidden;
+.feedback-mask {
+  position: absolute;
+  inset: 0;
+  z-index: 125;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  place-items: center;
+  padding: 0.35rem;
+  box-sizing: border-box;
+  background: rgba(var(--ui-page-rgb, 2, 6, 23), 0.78);
 }
-dialog::backdrop { background:#020617bb; }
-form {
-  display:grid;
-  max-height:calc(var(--effective-viewport-height,100dvh) - 3.25rem);
-  grid-template-rows:auto minmax(0,1fr) auto;
-  gap:.4rem;
+.feedback-dialog {
+  box-sizing: border-box;
+  width: min(28rem, 100%);
+  max-height: min(100%, calc(var(--effective-viewport-height, 100dvh) - 0.7rem));
+  min-height: 0;
+  padding: clamp(0.45rem, calc(var(--effective-vh, 1vh) * 2.5), 0.9rem);
+  border: 1px solid var(--ui-border, #64748b);
+  border-radius: 0.8rem;
+  background: var(--ui-panel, #162034);
+  color: var(--ui-text, #f8fafc);
+  box-shadow: 0 16px 40px rgba(2, 6, 23, 0.55);
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  gap: 0.35rem;
+  overflow: hidden;
 }
-.feedback-fields { min-height:0; overflow:auto; display:grid; align-content:start; gap:.35rem; }
-footer { display:flex; align-items:center; flex-wrap:wrap; gap:.45rem .75rem; }
-footer .primary { flex:1 0 auto; }
-header button { color:inherit; background:var(--ui-raised,#1e293b); border:1px solid var(--ui-border,#64748b); border-radius:.45rem; }
-header { display:flex; justify-content:space-between; align-items:center; gap:.5rem; }
-h2,p { margin:0; }
-h2 { font-size:1.2rem; }
-button,select,textarea { font:inherit; min-height:44px; }
-select,textarea { color:inherit; background:var(--ui-raised,#1e293b); border:1px solid var(--ui-border,#64748b); border-radius:.4rem; padding:.4rem; font-size:max(16px,1em); }
-textarea { resize:vertical; }
-#feedback-privacy { color:var(--ui-muted,#cbd5e1); font-size:.9rem; }
-[role="alert"] { color:var(--ui-danger-text,#fca5a5); }
-.developer-link { color:var(--ui-accent-text,#bae6fd); padding-block:.4rem; }
+.feedback-fields { min-height: 0; overflow: auto; display: grid; align-content: start; gap: 0.35rem; }
+footer { display: flex; align-items: center; flex-wrap: wrap; gap: 0.45rem 0.75rem; }
+footer .primary { flex: 1 0 auto; }
+header { display: flex; justify-content: space-between; align-items: center; gap: 0.5rem; }
+h2, p { margin: 0; }
+h2 { font-size: 1.2rem; }
+button, select, textarea { font: inherit; min-height: 44px; }
+button {
+  padding: 0.4rem 0.75rem;
+  color: inherit;
+  background: var(--ui-raised, #1e293b);
+  border: 1px solid var(--ui-border, #64748b);
+  border-radius: 0.45rem;
+  cursor: pointer;
+}
+button.primary {
+  font-weight: 700;
+  background: var(--ui-accent, #0284c7);
+  border-color: var(--ui-accent-text, #7dd3fc);
+  color: #ffffff;
+}
+button:disabled { opacity: 0.6; cursor: not-allowed; }
+select, textarea { color: inherit; background: var(--ui-raised, #1e293b); border: 1px solid var(--ui-border, #64748b); border-radius: 0.4rem; padding: 0.4rem; font-size: max(16px, 1em); }
+textarea { resize: vertical; }
+#feedback-privacy { color: var(--ui-muted, #cbd5e1); font-size: 0.9rem; }
+[role="alert"] { color: var(--ui-danger-text, #fca5a5); }
+.developer-link { color: var(--ui-accent-text, #bae6fd); padding-block: 0.4rem; }
 </style>

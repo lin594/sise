@@ -38,6 +38,8 @@ export class PlayerState extends Schema {
   // Unbound wildcards for the new rule flow. Kept separate from exposed groups.
   @type([CardSchema]) wildcardPool = new ArraySchema<CardSchema>();
   @type([CardSchema]) fishArea = new ArraySchema<CardSchema>();
+  // Public confirmation identifier scoped to this occupancy, independent of credentials.
+  @type("string") occupancyId: string = "";
 }
 
 export class GameState extends Schema {
