@@ -1,4 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
+import { stageDeclarationForTest } from './helpers/game';
 
 async function chooseLesson(page: Page, track: 'beginner' | 'mahjong') {
   await page.getByTestId('tutorial-entry').click();
@@ -16,7 +17,8 @@ async function chooseLesson(page: Page, track: 'beginner' | 'mahjong') {
 for (const viewport of [{ width: 1280, height: 800 }, { width: 568, height: 320 }, { width: 375, height: 667 }]) {
   test(`authoritative tutorial completes and resumes at ${viewport.width}`, async ({ page }, testInfo) => {
     await page.setViewportSize(viewport);
-    await page.goto('/');
+    await page.goto('/?e2eDebug=1');
+    if (viewport.width === 375) await page.getByTestId('senior-mode-entry').click();
     const track = viewport.width === 568 ? 'mahjong' : 'beginner';
     await chooseLesson(page, track);
     const guide = page.getByTestId('tutorial-guide');
@@ -56,16 +58,58 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 568, height: 320 
     await expect(page.getByTestId('action-hu')).toBeEnabled({ timeout: 20000 });
     await expect(hint).toHaveAttribute('aria-expanded', 'false');
     await page.getByTestId('action-hu').click();
-    await expect(page.getByTestId('tutorial-practice')).toBeVisible({ timeout: 20000 });
-    const primary = await page.getByTestId('tutorial-practice').boundingBox();
-    expect(primary && primary.y >= 0 && primary.y + primary.height <= viewport.height).toBeTruthy();
+    const practice = page.getByTestId('tutorial-practice');
+    await expect(practice).toBeEnabled({ timeout: 20000 });
+    for (const action of ['tutorial-practice', 'tutorial-invite', 'tutorial-return-to-modes']) {
+      await expect(page.getByTestId(action)).toBeInViewport({ ratio: 1 });
+    }
+    await expect(page.getByTestId('settlement-scroll-region')).toBeInViewport();
+    await expect(page.getByTestId('tutorial-practice-intro')).toContainText('庄家发 21 张');
     if (viewport.width === 1280) {
       await page.getByTestId('tutorial-invite').click();
       await expect(page.getByTestId('seat-grid')).toBeVisible({ timeout: 20000 });
       await expect(page.getByTestId('tutorial-entry')).toHaveCount(0);
+    } else if (viewport.width === 568) {
+      await practice.click();
+      await expect(page.getByTestId('opponent-hand-count')).toHaveCount(3, { timeout: 20000 });
+      await stageDeclarationForTest(page);
+      const declaration = page.getByTestId('declaration-guidance');
+      const confirm = page.getByTestId('confirm-declaration');
+      await expect(declaration).toContainText('普通鱼 8 分，金条鱼 24 分');
+      await expect(declaration).toBeInViewport({ ratio: 1 });
+      await expect(confirm).toBeInViewport({ ratio: 1 });
+      await confirm.click();
+      await expect(declaration).toContainText('拿不准可少报');
+      await expect(declaration).toContainText('不能少于报出的数量');
+      await confirm.click();
+      await expect(page.locator('main.layout')).toHaveClass(/playing/);
+
+      await page.evaluate(() => (window as any).__siseLocalTest.setupScenario('chi_draw_special_confirm'));
+      const specialHint = page.locator('[data-testid="context-hint"][data-concept="practiceSpecial"]');
+      await expect(specialHint).toContainText('自己摸到将或金条不能过给下家');
+      await expect(specialHint).toBeInViewport({ ratio: 1 });
+      await specialHint.getByRole('button', { name: '关闭这条提示', exact: true }).click();
+      await expect(page.getByTestId('action-chi')).toBeFocused();
+
+      await page.evaluate(() => (window as any).__siseLocalTest.setupScenario('settlement_hu'));
+      await expect(page.getByTestId('practice-settlement-intro')).toContainText('流局时四家都参与互付');
+      await page.getByTestId('practice-return-to-modes').click();
+      await page.evaluate(() => (window as any).__siseLocalTest.startServerPractice());
+      await expect(page.getByTestId('opponent-hand-count')).toHaveCount(3, { timeout: 20000 });
+      await stageDeclarationForTest(page);
+      await expect(declaration).not.toContainText('普通鱼 8 分');
+      await page.getByTestId('game-settings').click();
+      await page.getByRole('button', { name: /辅助功能/ }).click();
+      await page.getByTestId('context-hints-reset').click();
+      await page.keyboard.press('Escape');
+      await expect(declaration).toContainText('普通鱼 8 分');
     } else {
-      await page.getByTestId('tutorial-practice').click();
-      await expect(page.getByTestId('game-board')).toBeVisible({ timeout: 20000 });
+      await page.getByTestId('tutorial-return-to-modes').click();
+      await expect(page.getByTestId('tutorial-entry')).toBeFocused();
+      await expect(page.getByTestId('mode-friends')).toBeVisible();
+      await expect(page.getByTestId('mode-quick_match')).toBeVisible();
+      await page.reload();
+      await expect(page.getByTestId('tutorial-entry')).toBeVisible();
     }
     await expect(guide).toHaveCount(0);
   });

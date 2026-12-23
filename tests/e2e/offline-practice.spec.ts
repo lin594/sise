@@ -315,3 +315,86 @@ test("app update confirms during practice and Escape restores the update button"
   await expect(page.getByTestId("game-board")).toBeVisible();
   await expect(dialog).toHaveCount(0);
 });
+
+test("app update dialog rotates inside the portrait phone canvas and traps focus", async ({ browser }) => {
+  const context = await browser.newContext({
+    viewport: { width: 375, height: 667 },
+    hasTouch: true,
+    isMobile: true,
+  });
+  try {
+    const page = await context.newPage();
+    await page.goto("/?e2eDebug=1");
+    await page.getByTestId("mode-practice_bots").click();
+    await expect(page.getByTestId("game-board")).toBeVisible();
+    const layout = page.locator("main.layout");
+    await expect(layout).toHaveAttribute("data-rotated-phone-portrait", "true");
+    await expect(layout).toHaveAttribute("data-effective-viewport", "667x375");
+
+    await page.evaluate(() =>
+      (window as Window & { __siseLocalTest?: { offerAppUpdate: () => void } }).__siseLocalTest?.offerAppUpdate(),
+    );
+    const update = page.getByTestId("pwa-update-entry");
+    await update.click();
+
+    const mask = page.getByTestId("pwa-update-mask");
+    const dialog = page.getByTestId("pwa-update-confirm");
+    await expect(dialog).toBeVisible();
+    await expect(dialog).toContainText("进度已保存在本机");
+
+    const geometry = await dialog.evaluate((el) => {
+      const maskEl = document.querySelector<HTMLElement>("[data-testid='pwa-update-mask']")!;
+      const layoutEl = document.querySelector<HTMLElement>("main.layout")!;
+      const rect = el.getBoundingClientRect();
+      const maskRect = maskEl.getBoundingClientRect();
+      return {
+        insideLayout: layoutEl.contains(maskEl),
+        maskOffsetWidth: maskEl.offsetWidth,
+        maskOffsetHeight: maskEl.offsetHeight,
+        rotatedOrientation: rect.height > rect.width,
+        insideViewport:
+          rect.left >= 0 &&
+          rect.top >= 0 &&
+          rect.right <= window.innerWidth &&
+          rect.bottom <= window.innerHeight &&
+          maskRect.left >= -1 &&
+          maskRect.top >= -1 &&
+          maskRect.right <= window.innerWidth + 1 &&
+          maskRect.bottom <= window.innerHeight + 1,
+        noOverflow:
+          document.documentElement.scrollWidth <= window.innerWidth &&
+          document.documentElement.scrollHeight <= window.innerHeight,
+      };
+    });
+    expect(geometry).toEqual({
+      insideLayout: true,
+      maskOffsetWidth: 667,
+      maskOffsetHeight: 375,
+      rotatedOrientation: true,
+      insideViewport: true,
+      noOverflow: true,
+    });
+
+    const cancelBtn = dialog.getByRole("button", { name: "继续本局" });
+    const confirmBtn = dialog.getByRole("button", { name: "刷新到最新版" });
+    await expect(cancelBtn).toBeFocused();
+    await page.keyboard.press("Tab");
+    await expect(confirmBtn).toBeFocused();
+    await page.keyboard.press("Tab");
+    await expect(cancelBtn).toBeFocused();
+    await page.keyboard.press("Shift+Tab");
+    await expect(confirmBtn).toBeFocused();
+
+    await page.keyboard.press("Escape");
+    await expect(dialog).toHaveCount(0);
+    await expect(update).toBeFocused();
+
+    await update.click();
+    await expect(dialog).toBeVisible();
+    await mask.click({ position: { x: 4, y: 4 } });
+    await expect(dialog).toHaveCount(0);
+    await expect(update).toBeFocused();
+  } finally {
+    await context.close();
+  }
+});
