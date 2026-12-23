@@ -164,11 +164,22 @@ export function useRoomLifecycle({ state, tutorial, connected, connect, startOff
     maybeAutoStartPractice();
   }
 
-  async function finishTutorial(invite: boolean) {
-    if (enteringLobby.value) return;
-    await leaveRoom();
-    if (invite) await startFriendLobby();
-    else await startPracticeLobby();
+  async function finishTutorial(action: "practice" | "invite" | "return"): Promise<void> {
+    if (enteringLobby.value || !tutorial.value || state.value?.phase !== "ended") return;
+    enteringLobby.value = true;
+    try {
+      await handleLeaveRoom();
+      enteredFrontLobby.value = true;
+    } finally {
+      enteringLobby.value = false;
+    }
+    if (action === "return") {
+      await nextTick();
+      document.querySelector<HTMLButtonElement>("[data-testid='tutorial-entry']")?.focus();
+      return;
+    }
+    if (action === "invite") await startFriendLobby();
+    if (action === "practice") await startPracticeLobby();
   }
 
   async function startPracticeLobby(tutorialTrack?: TutorialTrack) {

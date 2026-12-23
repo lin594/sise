@@ -18,7 +18,7 @@ async function finishOpening(page: import("@playwright/test").Page): Promise<voi
 
 test("a shared three-second public clock preserves the ten-second manual response deadline", async ({ browser }) => {
   test.setTimeout(90_000);
-  const hostContext = await browser.newContext({ viewport: { width: 568, height: 320 } });
+  const hostContext = await browser.newContext({ viewport: { width: 568, height: 320 }, reducedMotion: "reduce" });
   const guestContext = await browser.newContext({ viewport: { width: 568, height: 320 } });
   const host = await hostContext.newPage();
   const guest = await guestContext.newPage();
@@ -84,7 +84,7 @@ test("a shared three-second public clock preserves the ten-second manual respons
     await Promise.all([
       expect(host.locator("main.layout")).toHaveAttribute("data-decision-attention", "none"),
       expect(host.getByTestId("response-source")).toHaveText(/打出$/),
-      expect(host.getByTestId("decision-countdown")).toHaveText(/^[0-3]秒$/),
+      expect(host.getByTestId("decision-countdown")).toHaveText(/^[1-3]秒$/),
       expect(host.locator(".action-dock .btn")).toHaveCount(0),
       expect(host.getByTestId("action-guidance")).toHaveCount(0),
       expect(host.getByTestId("decision-status")).toHaveCount(0),
@@ -93,7 +93,7 @@ test("a shared three-second public clock preserves the ten-second manual respons
       expect(host).not.toHaveTitle(/轮到你/),
       expect(host.getByTestId("game-settings")).toHaveAttribute("aria-label", "全局设置"),
       expect(guest.getByTestId("response-source")).toHaveText(/打出$/),
-      expect(guest.getByTestId("decision-countdown")).toHaveText(/^[0-3]秒$/),
+      expect(guest.getByTestId("decision-countdown")).toHaveText(/^[1-3]秒$/),
     ]);
 
     await host.getByTestId("game-settings").click();
@@ -131,10 +131,17 @@ test("a shared three-second public clock preserves the ten-second manual respons
     expect(manualClock.decisionTimer.totalMs).toBe(10_000);
     await expect(host.getByTestId("decision-countdown")).toHaveText(/^[1-3]秒$/);
     await expect(guest.getByTestId("decision-countdown")).toHaveText(/^[1-3]秒$/);
-    await expect(host.getByTestId("decision-countdown")).toHaveText("0秒", {timeout:4500});
+    await expect(host.getByTestId("decision-countdown")).toHaveText("等待响应", {timeout:4500});
+    await expect(host.getByTestId("decision-countdown")).toHaveCSS("animation-name", "none");
     await expect(host.getByTestId("decision-status")).toHaveText("等待其他玩家操作");
-    await expect(guest.getByTestId("decision-countdown")).toHaveText("0秒");
+    await expect(guest.getByTestId("decision-countdown")).toHaveText("等待响应");
     await expect(guest.getByTestId("action-peng")).toBeEnabled();
+    await host.getByTestId("game-settings").click();
+    await revealSetting(host, "settings-rules");
+    await host.getByTestId("settings-rules").click();
+    await expect(host.getByTestId("rules-collective-countdown")).toHaveText("全局响应 · 等待响应");
+    await expect(host.getByTestId("rules-return-to-decision")).toHaveCount(0);
+    await host.getByTestId("close-rules").click();
     await guest.waitForTimeout(1200);
     expect((await readClock(guest)).decisionTimer.endsAt).toBe(manualClock.decisionTimer.endsAt);
     await expect(guest.getByTestId("action-peng")).toBeEnabled();

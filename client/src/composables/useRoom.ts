@@ -255,6 +255,7 @@ function normalizePlayer(raw: any): PlayerState {
     pendingFishGroupSizes: asNumberArray(raw?.pendingFishGroupSizes),
     declaredReady: Boolean(raw?.declaredReady),
     lobbyReady: Boolean(raw?.lobbyReady),
+    occupancyId: typeof raw?.occupancyId === "string" ? raw.occupancyId : undefined,
     settlementAccepted: Boolean(raw?.settlementAccepted),
     isBot: Boolean(raw?.isBot),
     isAutoPlay: Boolean(raw?.isAutoPlay),
@@ -505,7 +506,7 @@ export function useRoom(playerName = "Player") {
     tutorial.value = isTutorialStep(step) ? { step, track: isTutorialTrack(track) ? track : "beginner" } : null;
   };
   const listeningHints = ref<ListeningHints | null>(null);
-  const quickPhrase = ref<{ seatId: string; phraseId: string; text: string; sequence: number } | null>(null);
+  const quickPhrase = ref<{ seatId: string; phraseId: string; text: string; gloss?: string; sequence: number } | null>(null);
   const quickPhraseMuted = ref(readStoredValue(QUICK_PHRASE_MUTE_KEY) === "1");
   let quickPhraseTimer: number | null = null;
   let pendingLocalQuickPhrase: { seatId: string; phraseId: string; sentAt: number } | null = null;
@@ -580,7 +581,7 @@ export function useRoom(playerName = "Player") {
   ): void {
     const phrase = QUICK_PHRASES_BY_ID.get(phraseId);
     if (!phrase) return;
-    quickPhrase.value = { seatId, phraseId, text: phrase.label, sequence };
+    quickPhrase.value = { seatId, phraseId, text: phrase.label, gloss: phrase.gloss, sequence };
     if (quickPhraseTimer !== null) window.clearTimeout(quickPhraseTimer);
     quickPhraseTimer = window.setTimeout(() => {
       quickPhraseTimer = null;
@@ -1420,6 +1421,7 @@ export function useRoom(playerName = "Player") {
             player.connected ? 1 : 0,
             player.declaredReady ? 1 : 0,
             player.lobbyReady ? 1 : 0,
+            player.occupancyId,
             player.settlementAccepted ? 1 : 0,
             player.isBot ? 1 : 0,
             player.isAutoPlay ? 1 : 0,
@@ -2545,9 +2547,9 @@ export function useRoom(playerName = "Player") {
     safeRoomSend("update_bot", { seatIndex, strength });
   }
 
-  function removeSeat(seatIndex: number) {
+  function removeSeat(seatIndex: number, occupancyId?: string) {
     joinError.value = "";
-    safeRoomSend("remove_seat", { seatIndex });
+    safeRoomSend("remove_seat", { seatIndex, occupancyId });
   }
 
   function sendQuickPhrase(phraseId: string): boolean {

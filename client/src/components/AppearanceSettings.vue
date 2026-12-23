@@ -5,7 +5,7 @@
       aria-describedby="senior-setting-help"
       @click="emit('update:modelValue', { ...modelValue, seniorMode: !modelValue.seniorMode })">
       <strong>长辈版</strong><span>{{ modelValue.seniorMode ? "已开启" : "开启" }}</span>
-      <small id="senior-setting-help">放大牌字、姓名和操作按钮。手牌放不下时可以翻页，关闭后恢复原显示。</small>
+      <small id="senior-setting-help">放大牌字、姓名和操作按钮，并显示牌面颜色文字。手牌放不下时可以翻页，关闭后恢复原显示。</small>
     </button>
     <fieldset v-if="section !== 'layout'"><legend>皮肤</legend><div class="appearance-options" role="radiogroup" aria-label="皮肤">
       <button v-for="skin in skins" :key="skin.id" type="button" role="radio" :aria-checked="modelValue.skin === skin.id" :aria-label="`${skin.name}：${skin.description}`" :data-testid="`skin-${skin.id}`" @click="emit('update:modelValue', { ...modelValue, skin: skin.id })">

@@ -12,19 +12,22 @@ const COPY = {
   pass: "「过」会放弃这张牌的响应机会，牌局继续。",
   fish: "选择开局要亮出的鱼，再点“确认鱼”。",
   kan: "坎是三张同色同字的牌，三张金条也可成坎。亮鱼后再选择要声明的坎数。",
-  general: "将已亮入公将区，不能当普通手牌主动打出。",
+  general: "单张吃入的将和金条放在明示区；将和金条都不能当普通弃牌打出。",
+  practiceSpecial: "公、侯、伯、子、男是金条。自己摸到将或金条不能过给下家，也不能打出。可以单张吃入明示区；将也能配同色士、象一起吃。",
 } as const;
 export type HintConcept = keyof typeof COPY;
 const KEY = "sise_context_hints_v1";
+type PracticeIntro = "idle" | "pending" | "done";
 
 export function useContextHints(concepts: Ref<HintConcept[]>, decisionKey: Ref<string>) {
-  let saved: { enabled?: boolean; seen?: unknown } = {};
+  let saved: { enabled?: boolean; seen?: unknown; practiceIntro?: PracticeIntro } = {};
   try { saved = JSON.parse(readStoredValue(KEY) || "{}"); } catch { /* Corrupt or unavailable storage starts a fresh local session. */ }
   const enabled = ref(saved?.enabled !== false);
+  const practiceIntro = ref<PracticeIntro>(saved?.practiceIntro === "pending" || saved?.practiceIntro === "done" ? saved.practiceIntro : "idle");
   const seen = new Set<HintConcept>(Array.isArray(saved?.seen) ? saved.seen.filter((key): key is HintConcept => typeof key === "string" && Object.hasOwn(COPY, key)) : []);
   const current = ref<HintConcept | null>(null);
   const resetEpoch = ref(0);
-  const persist = () => writeStoredValue(KEY, JSON.stringify({ enabled: enabled.value, seen: [...seen] }));
+  const persist = () => writeStoredValue(KEY, JSON.stringify({ enabled: enabled.value, seen: [...seen], practiceIntro: practiceIntro.value }));
   watch([() => concepts.value.join("|"), decisionKey, enabled, resetEpoch], () => {
     current.value = null;
     if (!enabled.value) return;
@@ -52,8 +55,24 @@ export function useContextHints(concepts: Ref<HintConcept[]>, decisionKey: Ref<s
     if (!value) trackProductEvent("context_hint_disabled");
   };
   return {
-    enabled, current, text: computed<string>(() => current.value ? COPY[current.value] : ""),
+    enabled, practiceIntro, current, text: computed<string>(() => current.value ? COPY[current.value] : ""),
     dismiss: () => acknowledge(), acknowledge, setEnabled,
-    reset: () => { seen.clear(); enabled.value = true; resetEpoch.value++; persist(); },
+    preparePracticeIntro: (hasCompletedFullRound: boolean) => {
+      if (practiceIntro.value !== "idle") return;
+      practiceIntro.value = hasCompletedFullRound ? "done" : "pending";
+      persist();
+    },
+    completePracticeIntro: () => {
+      if (practiceIntro.value === "done") return;
+      practiceIntro.value = "done";
+      persist();
+    },
+    reset: () => {
+      seen.clear();
+      enabled.value = true;
+      practiceIntro.value = "pending";
+      resetEpoch.value++;
+      persist();
+    },
   };
 }

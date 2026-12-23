@@ -90,10 +90,11 @@ test("folder-driven quick phrases are visible and played once for sender and tab
     // 第一次手势只允许加载静音解锁素材，不能提前加载或误播第一条互动语音。
     await expect.poll(() => loadedPhraseAudio(host)).toEqual([]);
     await expect.poll(() => playedPhraseAudio(host)).toEqual([]);
+    const visiblePhraseName = (phrase: typeof PHRASE) => [phrase.label, phrase.gloss].filter(Boolean).join(" ");
     for (const phrase of quickPhrases) {
-      await expect(host.getByRole("button", { name: phrase.label, exact: true })).toBeVisible();
+      await expect(host.getByRole("button", { name: visiblePhraseName(phrase), exact: true })).toBeVisible();
     }
-    await host.getByRole("button", { name: PHRASE.label, exact: true }).click();
+    await host.getByRole("button", { name: visiblePhraseName(PHRASE), exact: true }).click();
 
     const hostToast = host.getByTestId("quick-phrase-toast");
     const guestToast = guest.getByTestId("quick-phrase-toast");
@@ -103,13 +104,16 @@ test("folder-driven quick phrases are visible and played once for sender and tab
     await expect(guestToast).toBeVisible();
     await expect(guestToast).toContainText("短句房主");
     await expect(guestToast).toContainText(PHRASE.label);
+    expect(PHRASE.gloss).toBe("快点出牌啦");
+    await expect(hostToast).toContainText("快点出牌啦");
+    await expect(guestToast).toContainText("快点出牌啦");
     await expect.poll(() => playedPhraseAudio(host)).toEqual([PHRASE.url]);
     await expect.poll(() => playedPhraseAudio(guest)).toEqual([PHRASE.url]);
     await revealTool(host, "game-interaction");
     await expect(hostInteraction).toBeEnabled();
     await expect(guestInteraction).toBeEnabled();
     await hostInteraction.click();
-    await expect(host.getByRole("button", { name: PHRASE.label, exact: true })).toBeDisabled();
+    await expect(host.getByRole("button", { name: visiblePhraseName(PHRASE), exact: true })).toBeDisabled();
     await host.waitForTimeout(500);
     await expect.poll(() => playedPhraseAudio(host)).toHaveLength(1);
     await expect.poll(() => playedPhraseAudio(guest)).toHaveLength(1);

@@ -516,9 +516,7 @@ export function useSettlement({ state, huResult, roundResult, players, mySeatId,
     player.connected && !player.isConfiguredBot && !player.settlementAccepted &&
     player.clientId !== state.value?.hostPlayerId,
   ));
-  const settlementReadCount = computed(() => players.value.filter((player) =>
-    player.isConfiguredBot || player.settlementAccepted || player.clientId === state.value?.hostPlayerId,
-  ).length);
+  const settlementReadCount = computed(() => players.value.length - friendsStillReading.value.length);
   const matchReplayCount = computed(() => players.value.filter((player) =>
     player.connected && !player.isConfiguredBot && player.settlementAccepted,
   ).length);

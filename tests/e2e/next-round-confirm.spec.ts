@@ -93,3 +93,59 @@ test("a friend-room host confirms before pulling other players out of settlement
     await hostContext.close();
   }
 });
+
+test("friend settlement progress reaches 4/4 when one friend leaves and remaining online friends mark read", async ({ browser }) => {
+  const contexts = await Promise.all(
+    Array.from({ length: 3 }, () => browser.newContext({ viewport: { width: 667, height: 375 } })),
+  );
+  const [host, reader, leaver] = await Promise.all(contexts.map((context) => context.newPage()));
+
+  try {
+    await openGameAs(host, "/?e2eDebug=1", "同桌房主");
+    await host.getByTestId("mode-friends").click();
+    await expect(host.getByTestId("seat-grid")).toBeVisible();
+
+    await openGameAs(reader, host.url(), "在线牌友");
+    await reader.getByTestId("claim-seat-1").click();
+    await openGameAs(leaver, host.url(), "提前离桌");
+    await leaver.getByTestId("claim-seat-2").click();
+    await host.getByTestId("fill-bots").click();
+    await Promise.all([
+      reader.getByTestId("lobby-ready").click(),
+      leaver.getByTestId("lobby-ready").click(),
+    ]);
+    await expect(host.getByTestId("lobby-start")).toBeEnabled();
+    await startLobbyAction(host);
+    await Promise.all([
+      finishDeclarationIfNeeded(host),
+      finishDeclarationIfNeeded(reader),
+      finishDeclarationIfNeeded(leaver),
+    ]);
+
+    await host.evaluate(() => {
+      (window as Window & { __siseLocalTest?: { setupScenario: (scenario: string) => void } })
+        .__siseLocalTest?.setupScenario("settlement_hu");
+    });
+    await Promise.all([host, reader, leaver].map((page) =>
+      expect(page.getByTestId("settlement-panel")).toHaveAttribute("aria-busy", "false"),
+    ));
+    await expect(host.getByTestId("friend-settlement-progress")).toContainText("已看完 2/4");
+
+    await leaver.getByTestId("settlement-exit").click();
+    await leaver.getByTestId("confirm-exit").click();
+    await expect(leaver.getByRole("heading", { name: "选一种玩法" })).toBeVisible();
+    await expect(host.getByTestId("friend-settlement-progress")).toContainText("已看完 3/4");
+
+    await reader.getByTestId("settlement-mark-read").click();
+    await expect(host.getByTestId("friend-settlement-progress")).toContainText("已看完 4/4");
+
+    await host.getByTestId("next-round-trigger").click();
+    await expect(host.getByRole("dialog", { name: "现在开始下一局？" })).toHaveCount(0);
+    await expect(host.getByTestId("settlement-panel")).toHaveCount(0, { timeout: 20_000 });
+    await expect(reader.getByTestId("settlement-panel")).toHaveCount(0, { timeout: 20_000 });
+    await expect(host.getByTestId("game-board")).toBeVisible();
+    await expect(reader.getByTestId("game-board")).toBeVisible();
+  } finally {
+    await Promise.all(contexts.map((context) => context.close()));
+  }
+});
