@@ -83,6 +83,7 @@ import {
   ENDED_ROOM_SNAPSHOT_TTL_MS,
   ROOM_RECOVERY_VERSION,
   assertRoomRecoverySnapshot,
+  normalizeRecoveredMelds,
   type RoomRecoverySnapshot,
 } from "./room-recovery.js";
 import {
@@ -821,6 +822,10 @@ export class FourColorGameRoom extends Room<{ state: GameState }> {
     for (const seatId of this.playerOrder) {
       const player = this.state.players.get(seatId);
       if (player?.declaredReady) player.declarationStep = "done";
+    }
+    if (this.state.phase === "playing") {
+      normalizeRecoveredMelds(this.state);
+      this.updatePublicHandCounts();
     }
     this.declareTimerTotalMs = privateState.declareTimerTotalMs;
     this.responseTimerTotalMs = privateState.responseTimerTotalMs;

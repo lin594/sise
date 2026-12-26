@@ -238,3 +238,35 @@ test("online round bootstrap drops the last response and target", () => {
   assert.equal(room.state.targetCard.id, "");
   assert.equal(room.state.responseCard.id, "");
 });
+
+test("online legacy three-card Chi is rejected before a pass or local consumption", () => {
+  const room = upperChariotRoom([
+    ...kan("ju", "red", "ju").slice(0, 2),
+    { id: "ma", color: "red", type: "ma" }, { id: "pao", color: "red", type: "pao" }, spare,
+  ]);
+  const messages: string[] = [];
+  const client = { sessionId: "s", send: (event: string) => messages.push(event) };
+  const old = { action: "chi", candidateId: "chi|pair|hand|h:ju0,ju1|e:" };
+  room.seatBySession.set("s", "A");
+  room.collectiveResponderId = "A";
+  try {
+    const choices = room.getAvailableActions("A");
+    assert.ok(choices.find((x: any) => x.action === "peng")?.enabled);
+    assert.deepEqual(choices.find((x: any) => x.action === "chi").candidates.map((x: any) => x.kind), ["jmp"]);
+    room.handleAction(client, { ...old, deferred: true });
+    assert.equal(room.pendingResponse.collectives.has("A"), false);
+    room.enterOwnerLocalPhaseAfterNoResponse("D");
+    room.handleAction(client, old);
+    assert.equal(messages.filter(event => event === "action_rejected").length, 2);
+    assert.ok(!messages.includes("action_received"));
+    assert.equal(room.playerHands.get("A").length, 5);
+    assert.equal(room.state.publicDiscardPile.length, 1);
+    const chi = room.getAvailableActions("A").find((x: any) => x.action === "chi");
+    assert.deepEqual(chi.candidates.map((x: any) => x.kind), ["jmp"]);
+    room.handleAction(client, { action: "chi", candidateId: chi.candidates[0].id });
+    assert.equal(room.awaitingDiscardOwnerId, "A");
+    assert.deepEqual(room.playerHands.get("A").map((c: Card) => c.id), ["ju0", "ju1", "spare"]);
+  } finally {
+    room.clearCollectiveTimer();
+  }
+});

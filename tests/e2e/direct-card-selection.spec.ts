@@ -302,9 +302,8 @@ for (const action of ["kai", "peng"] as const) {
     await enterPractice(page);
     await setupChiScenario(page, `chi_before_${action}`);
     const jmp = page.getByTestId("chi-choices").locator('[data-kind="jmp"]');
-    // Declaring the triplet leaves only JMP for kai. With peng the same
-    // two matching cards can also be eaten, so explicitly choose JMP.
-    if (action === "peng") await jmp.tap();
+    await expect(page.getByTestId("chi-choices").locator('[data-kind="pair"]')).toHaveCount(0);
+    await expect(page.getByTestId("chi-choices").locator("[data-kind]")).toHaveCount(1);
     await expect(jmp).toHaveAttribute("aria-pressed", "true");
     const horses = page.locator('[data-testid^="hand-card-claim-ma"][aria-pressed="true"]');
     await expect(horses).toHaveCount(1);

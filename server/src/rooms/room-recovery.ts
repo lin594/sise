@@ -1,3 +1,6 @@
+import { normalizeExposedGroupKinds } from "../game-core/exposed-kind.js";
+import type { GameState } from "../schema/game-state.schema.js";
+import { readTableTransitions } from "./flow/table-presentation.js";
 import { isTutorialProgress, type TutorialProgress } from "./tutorial.js";
 import type { ActionType, Card } from "../rules/types.js";
 import { isRuleRef, type RuleRef } from "../game-core/ruleset.js";
@@ -135,4 +138,38 @@ export function assertRoomRecoverySnapshot(value: unknown): asserts value is Roo
 
 export function cloneRoomRecoverySnapshot(snapshot: RoomRecoverySnapshot): RoomRecoverySnapshot {
   return JSON.parse(JSON.stringify(snapshot)) as RoomRecoverySnapshot;
+}
+
+/** Repair committed melds only. A deferred Chi was recorded as Pass, never a Peng request. */
+export function normalizeRecoveredMelds(state: GameState): void {
+  const transitions = readTableTransitions(state.tableTransitionsJson);
+  let relabeled = false;
+  for (const [seatId, player] of state.players.entries()) {
+    const sizes = Array.from(player.exposedGroupSizes);
+    const cards = Array.from(player.exposedArea);
+    const kinds = normalizeExposedGroupKinds(cards, sizes, Array.from(player.exposedGroupKinds));
+    let offset = 0;
+    for (const [index, size] of sizes.entries()) {
+      if (!Number.isInteger(size) || size <= 0) continue;
+      const start = offset;
+      offset += size;
+      if (kinds[index] !== "peng" || player.exposedGroupKinds[index] === "peng") continue;
+      // Older snapshots may also omit the kind array entirely.
+      while (player.exposedGroupKinds.length <= index) player.exposedGroupKinds.push("");
+      player.exposedGroupKinds[index] = "peng";
+      if (index === sizes.length - 1 && state.lastAction === `${seatId} CHI`) {
+        state.lastAction = `${seatId} PENG`;
+      }
+      // Relabel just the matching presentation, preserving unrelated Chi and event timing.
+      const group = cards.slice(start, offset);
+      for (const event of transitions) {
+        if (event.kind !== "meld" || event.action !== `${seatId} CHI` || event.moves.length !== size) continue;
+        if (group.every(card => event.moves.some(move => move.card.id === card.id))) {
+          event.action = `${seatId} PENG`;
+          relabeled = true;
+        }
+      }
+    }
+  }
+  if (relabeled) state.tableTransitionsJson = JSON.stringify(transitions);
 }

@@ -579,3 +579,21 @@ test("offline round bootstrap drops the last response and target", () => {
   assert.equal(session.view().targetCard, null);
   assert.equal(session.view().responseCard, null);
 });
+
+test("offline rejects stale three-card Chi without forfeiting Peng or consuming the river", () => {
+  const session = stageUpperChariot(2);
+  const old = { action: "chi" as const, candidateId: "chi|pair|hand|h:ju-0,ju-1|e:" };
+  const before = session.view();
+  assert.equal(session.submitAction({ ...old, deferred: true }), false);
+  assert.equal(session.view().stateRevision, before.stateRevision);
+  assert.ok(session.view().availableActions.some(entry => entry.action === "peng" && entry.enabled));
+  assert.equal(session.submitAction({ action: "pass" }), true);
+  assert.ok(session.advanceAutomation());
+  assert.equal(session.view().responsePhase, "local_upper");
+  assert.equal(session.submitAction(old), false);
+  assert.deepEqual(session.view().privateHand, before.privateHand);
+  assert.equal(session.view().publicDiscardPile[0]?.id, "upper");
+  const chi = session.view().availableActions.find(entry => entry.action === "chi");
+  assert.deepEqual(chi?.candidates?.map(candidate => candidate.kind), ["jmp"]);
+  assert.ok(session.submitAction({ action: "chi", candidateId: chi?.candidates?.[0]?.id }));
+});

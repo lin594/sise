@@ -2,6 +2,7 @@ import type { MapSchema } from "@colyseus/schema";
 import { CardSchema, GameState, PlayerState } from "../../schema/game-state.schema.js";
 import { explainHu, explainHand } from "../../rules/hu.js";
 import type { Card } from "../../rules/types.js";
+import { normalizeExposedGroupKinds } from "../../game-core/exposed-kind.js";
 import { normalizeName } from "./support.js";
 export {
   buildDeclarationSelection,
@@ -1029,15 +1030,8 @@ function classifyExposedGroupByKind(cards: Card[], kind: string): SettlementGrou
     }
     return [detailFromKey("Quad", cards)];
   }
-  if (normalizedKind === "peng" || (!normalizedKind && isSameFaceGroup(cards) && cards.length === 3 && head.type !== "jiang" && head.color !== "gold")) {
-    return [
-      {
-        key: "Peng",
-        label: `${cardShortLabel(head)}碰`,
-        unit: scoreUnitForKey("Peng"),
-        cards,
-      },
-    ];
+  if (normalizedKind === "peng") {
+    return [detailFromKey("Peng", cards)];
   }
   return classifyChiLikeGroup(cards);
 }
@@ -1104,12 +1098,11 @@ export function calculateVisibleGroupScore(player: Pick<
     type: card.type as Card["type"],
     source: card.source === "draw" ? "draw" : "upper",
   });
+  const cards = Array.from(player.exposedArea, toCard);
+  const sizes = Array.from(player.exposedGroupSizes);
+  const kinds = normalizeExposedGroupKinds(cards, sizes, Array.from(player.exposedGroupKinds));
   const details = [
-    ...buildExposedVisibleGroupDetails(
-      Array.from(player.exposedArea, toCard),
-      Array.from(player.exposedGroupSizes),
-      Array.from(player.exposedGroupKinds),
-    ),
+    ...buildExposedVisibleGroupDetails(cards, sizes, kinds),
     ...buildGeneralGroupDetails(Array.from(player.generalArea, toCard)),
     ...buildFishGroupDetails(Array.from(player.fishArea, toCard)),
   ];
@@ -1562,7 +1555,9 @@ export function buildRoundResultPlayers(
     const hand = playerHands.get(seatId) ?? [];
     const exposedArea = [...(player?.exposedArea ?? [])].map((card) => toPlainCard(card));
     const exposedGroupSizes = [...(player?.exposedGroupSizes ?? [])];
-    const exposedGroupKinds = [...(player?.exposedGroupKinds ?? [])];
+    const exposedGroupKinds = normalizeExposedGroupKinds(
+      exposedArea, exposedGroupSizes, [...(player?.exposedGroupKinds ?? [])],
+    );
     const generalArea = [...(player?.generalArea ?? [])].map((card) => toPlainCard(card));
     const fishArea = [...(player?.fishArea ?? [])].map((card) => toPlainCard(card));
     const declaredKongs = Math.max(0, Math.floor(Number(player?.declaredKongs ?? 0) || 0));

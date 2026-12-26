@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { canChi, canKai, canPeng, findKaiPlan, getChiPlans } from "../rules/actions.js";
+import { canChi, canKai, canPeng, findKaiPlan, getChiPlans, getPengPlans } from "../rules/actions.js";
 import { explainHu, validateHu } from "../rules/hu.js";
 import type { Card } from "../rules/types.js";
 import {
@@ -671,11 +671,13 @@ t("actions: chi pair rejects wildcard substitution from pool", () => {
 t("actions: chi pair with two exact cards consumes two from hand", () => {
   const response = c("rj", "red", "ju");
   const hand = [c("rj1", "red", "ju"), c("rj2", "red", "ju")];
-  const plans = getChiPlans(hand, response, []);
-  const pair = plans.find((x) => x.kind === "pair");
-  assert.ok(pair);
-  assert.equal(pair!.handCards.length, 2);
-  assert.equal(pair!.poolCards.length, 0);
+  // Retain the historical test title. Consuming both is exclusively Peng.
+  assert.equal(canChi(hand, response), false);
+  assert.deepEqual(getChiPlans(hand, response), []);
+  assert.deepEqual(getPengPlans(hand, response), [{ kind: "hand", handCards: hand }]);
+  const pair = getChiPlans(hand.slice(0, 1), response).find(plan => plan.kind === "pair");
+  assert.deepEqual(pair?.handCards, [hand[0]]);
+  assert.deepEqual(pair?.poolCards, []);
 });
 
 t("hu: single jiang is valid", () => {
@@ -1159,14 +1161,14 @@ t("round_result: an already delivered response has the same groups and score as 
   assert.equal(hand.length, 3);
 });
 
-t("public state: eating two exact copies keeps the explicit chi score distinct from peng", () => {
+t("public state: legacy exposed three-of-a-kind marked chi scores as peng", () => {
   const state = new GameState();
   const player = new PlayerState();
   state.players.set("A", player);
   const ops = createRoomStateOps(state, new Map([["A", []]]), () => null);
   const cards = ["a", "b", "c"].map(id => c(id, "red", "ju"));
   ops.pushExposedGroup("A", cards, true, "chi");
-  assert.equal(calculateVisibleGroupScore(player), 0);
+  assert.equal(calculateVisibleGroupScore(player), 1);
   player.exposedGroupKinds[0] = "peng";
   assert.equal(calculateVisibleGroupScore(player), 1);
 });
@@ -1637,7 +1639,7 @@ t("room: local chi consumes source discard from original flow after owner rebind
   room.state.currentPlayerId = "B";
   room.state.currentTurnPlayerId = "B";
   room.state.pollOriginPlayerId = "A";
-  room.playerHands.set("B", [c("rj1", "red", "ju"), c("rj2", "red", "ju"), c("m1", "yellow", "ma")]);
+  room.playerHands.set("B", [c("rj1", "red", "ju"), c("m1", "yellow", "ma")]);
 
   const candidateId = room
     .getAvailableActions("B")
