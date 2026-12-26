@@ -3293,7 +3293,7 @@ export class FourColorGameRoom extends Room<{ state: GameState }> {
       return false;
     }
     this.ops.pushExposedGroup(ownerId, [pending.card], true, "chi");
-    this.recordMeld(ownerId, pending.card, []);
+    this.recordMeld(ownerId, pending.card, [], "meld", "FORCE_TAKE");
     this.state.lastAction = `${ownerId} FORCE_TAKE`;
     this.enterDiscardStage(ownerId, "FORCE_TAKE");
     this.traceStep("retain_pending_special", `owner=${ownerId} card=${this.formatTraceCard(pending.card)}`);

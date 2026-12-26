@@ -89,8 +89,10 @@ test("entering discard after a collective meld restores the winner as the displa
   }
 });
 
-test("all human forced passes share one fairness window without exposing Pass controls", async () => {
+test("all human forced passes share one fairness window without exposing Pass controls", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: Date.now() });
   const room = mkRoomWithSeats(["A", "B", "C", "D"]);
+  t.after(() => room.onDispose());
   room.collectiveResponseWindowMs = 40;
   room.pendingResponse = {
     ownerId: "A",
@@ -124,9 +126,9 @@ test("all human forced passes share one fairness window without exposing Pass co
   assert.equal(room.collectiveCursor, 0);
   assert.equal(sent.some((message) => message.event === "action_received"), false);
 
-  await new Promise((resolve) => setTimeout(resolve, 15));
+  t.mock.timers.tick(15);
   assert.equal(resolved, false);
-  await new Promise((resolve) => setTimeout(resolve, 45));
+  t.mock.timers.tick(45);
   assert.equal(resolved, true);
   assert.equal(room.collectiveCursor, 4);
   assert.equal(
@@ -135,8 +137,10 @@ test("all human forced passes share one fairness window without exposing Pass co
   );
 });
 
-test("collective window is shared and the prepared receiver gets a fresh local timer", async () => {
+test("collective window is shared and the prepared receiver gets a fresh local timer", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: Date.now() });
   const room = mkRoomWithSeats(["A", "B", "C", "D"]);
+  t.after(() => room.onDispose());
   room.collectiveResponseWindowMs = 40;
   room.localTimeoutMs = 1_000;
   room.localTransitionDelayMs = 0;
@@ -164,7 +168,10 @@ test("collective window is shared and the prepared receiver gets a fresh local t
   assert.equal(room.state.pendingReceiverId, "B");
   assert.equal(room.state.activeResponderId, "");
 
-  await new Promise((resolve) => setTimeout(resolve, 65));
+  t.mock.timers.tick(39);
+  assert.equal(room.state.responsePhase, "collective");
+  t.mock.timers.tick(1);
+  t.mock.timers.tick(25);
 
   assert.equal(room.state.responsePhase, "local_upper");
   assert.equal(room.state.currentTurnPlayerId, "B");
@@ -331,8 +338,10 @@ test("a private non-pass preselection may resolve immediately when nobody can ou
   assert.equal(resolved, true);
 });
 
-test("an active human pass is held until the collective privacy floor", async () => {
+test("an active human pass is held until the collective privacy floor", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: Date.now() });
   const room = mkRoomWithSeats(["A", "B", "C", "D"]);
+  t.after(() => room.onDispose());
   room.collectiveResponseWindowMs = 150;
   room.playerHands.set("B", [
     mkCard("peng-1", "red", "ju", "upper"),
@@ -362,9 +371,11 @@ test("an active human pass is held until the collective privacy floor", async ()
   );
   assert.equal(room.pendingResponse.collectives.get("B")?.action, "pass");
   assert.equal(resolved, false);
-  await new Promise((resolve) => setTimeout(resolve, 25));
+  t.mock.timers.tick(25);
   assert.equal(resolved, false);
-  await new Promise((resolve) => setTimeout(resolve, 160));
+  t.mock.timers.tick(124);
+  assert.equal(resolved, false);
+  t.mock.timers.tick(1);
   assert.equal(resolved, true);
 });
 
