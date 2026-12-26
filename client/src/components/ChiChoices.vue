@@ -106,7 +106,10 @@ function choiceLabel(choice: ChiChoice): string {
 .large-choices { gap: 5px; }
 .large-choices button { min-width: 48px; min-height: 48px; }
 .large-choices .chi-choice strong { font-size: 17px; line-height: 17px; }
-.large-choices .chi-faces { gap: 2px; }
-.large-choices .chi-faces .card { width: 28px; height: 26px; font-size: 17px; }
+.large-choices .chi-faces { gap: 2px; font-size: 14px; }
+.large-choices .chi-faces .card { width: 32px; height: 26px; font-size: 18px; }
+.large-choices .chi-target { outline-width: 2px; }
+.large-choices .chi-faces :deep(.card-face .text-top) { line-height: 1.12; font-weight: 900; }
+.large-choices .chi-faces :deep(.card-face) { --seal-size: 9px; }
 .large-choices .clear-choice { font-size: 16px; }
 </style>

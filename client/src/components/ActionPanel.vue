@@ -2,6 +2,7 @@
   <div class="panel" :class="{ locked: panelLocked, empty: !showPanel }">
     <template v-if="showPanel">
     <span
+      v-if="!panelLocked || !pausedHint"
       class="sr-only"
       :role="actionFeedback?.status === 'rejected' ? 'alert' : 'status'"
       :aria-live="actionFeedback?.status === 'rejected' ? 'assertive' : 'polite'"
@@ -11,9 +12,9 @@
       {{ panelAnnouncement }}
     </span>
 
-    <div v-if="pausedHint && !fixedStatus" class="compact-status" data-testid="action-paused">
+    <div v-if="pausedHint && panelLocked" class="compact-status" role="status" aria-live="polite">
       <span aria-hidden="true">↻</span>
-      <strong>{{ pausedHint }}</strong>
+      <slot name="paused"><strong data-testid="action-paused">{{ pausedHint }}</strong></slot>
     </div>
 
     <div v-else class="action-row" data-testid="action-row">
@@ -158,7 +159,7 @@ const submissionLocked = computed(
 );
 const needsDecision = computed(() => props.canAct || props.canDiscard);
 const panelLocked = computed(() => !needsDecision.value);
-const showPanel = computed(() => Boolean(needsDecision.value || (!props.fixedStatus && (props.pausedHint || actionFeedback.value))));
+const showPanel = computed(() => Boolean(needsDecision.value || props.pausedHint || (!props.fixedStatus && actionFeedback.value)));
 const isEarlyCollectiveChoice = computed(
   () => props.canAct && props.responsePhase === "collective" && !props.isCurrentTurn,
 );
@@ -317,12 +318,13 @@ function onClick(item: PanelAction): void {
 }
 
 .compact-status {
-  overflow: hidden;
-}
-
-.compact-status {
+  padding-inline: 4px;
+  text-align: left;
+  border-radius: 6px;
+  background: var(--ui-raised, #1e293b);
   color: var(--ui-gold-text, #fde68a);
-  font-size: clamp(0.78rem, calc(var(--effective-vh, 1vh) * 1.5), 0.92rem);
+  font-size: clamp(14px, calc(var(--effective-vh, 1vh) * 2), 17px);
+  line-height: 1.25;
 }
 
 .btn,

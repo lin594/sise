@@ -2082,6 +2082,10 @@ watch(showModeLobby, visible => { if (visible) trackProductEvent("lobby_view", {
 watch(() => connected.value && privateHandSynchronized.value && (canAct.value || canDiscard.value || (state.value?.phase === "declaring" && !openingDealActive.value && !tablePresentationActive.value && !mePlayer.value?.declaredReady)), ready => { if (ready) readyProductMode(); });
 watch(connected, (isConnected) => {
   if (!isConnected) {
+    if (state.value?.phase === "playing" && (pendingDeferredChiIntent.value || pendingDeferredGrab.value)) {
+      const action = pendingDeferredChiIntent.value ? "吃" : "抓";
+      showGlobalNotice(`网络波动，刚才预选的${action}已取消，恢复后请重新确认`);
+    }
     pendingDeferredChiIntent.value = null;
     pendingDeferredGrab.value = null;
     if (roundStartPending.value) {
@@ -2396,6 +2400,17 @@ watch(
   font-weight: 750;
 }
 
+/* In-game notices must not create another grid row and move the cards. */
+.table-active .global-notice {
+  position: absolute;
+  top: calc(var(--safe-top) + var(--game-header-height) + 0.5rem);
+  z-index: 108;
+  justify-self: center;
+  max-width: calc(100% - 1rem);
+  font-size: 14px;
+  pointer-events: none;
+}
+
 .reset-btn {
   margin-left: 0.25rem;
   font-family: inherit;
@@ -2481,11 +2496,13 @@ watch(
 
 .senior-voice-offer {
   position: absolute;
+  /* The first row of the fixed layout tracks the actual header, including
+     when the lobby controls wrap or the whole viewport rotates. */
   grid-area: 1 / 1 / 2 / 2;
-  z-index: 1;
-  top: calc(100% + 0.35rem);
-  left: 0.35rem;
-  max-width: calc(100% - 0.7rem);
+  z-index: 120;
+  top: max(var(--safe-top), calc(100% + 0.35rem));
+  left: max(var(--safe-left), 0.35rem);
+  max-width: calc(100% - max(var(--safe-left), 0.35rem) - max(var(--safe-right), 0.35rem));
   padding: 0.55rem;
   display: flex;
   align-items: center;
@@ -2496,7 +2513,7 @@ watch(
   color: var(--ui-text, #e2e8f0);
   background: var(--ui-panel, #0f172a);
   box-shadow: 0 5px 16px rgba(var(--ui-page-rgb, 2, 6, 23), 0.4);
-  font-size: 0.875rem;
+  font-size: max(15px, 0.875rem);
   font-weight: 700;
   pointer-events: none;
 }
@@ -2593,6 +2610,9 @@ watch(
 .top.game-control-header.connection-alert .compact-game-slogan {
   display: none;
 }
+
+.compact-viewport .game-control-header.connection-alert .brand-suits { display: none; }
+.compact-viewport .game-control-header.connection-alert .brand-lockup { gap: 3px; }
 
 @container (max-width: 16rem) {
   .compact-game-slogan {

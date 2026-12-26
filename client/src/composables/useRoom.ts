@@ -42,6 +42,8 @@ const HTTP_URL = BACKEND_HTTP_URL;
 const MAX_RECONNECT_DELAY_MS = 15000;
 const RESTORED_NOTICE_MS = 6000;
 const ACTION_RECEIPT_WAIT_MS = 2500;
+const ACTION_SLOW_MS = 1200;
+const ACTION_PROBE_TIMEOUT_MS = 2000;
 const ACTION_STATE_WAIT_MS = 4000;
 const ACTION_REJECTED_VISIBLE_MS = 3600;
 const CONNECTION_PROBE_INTERVAL_MS = 4000;
@@ -641,6 +643,7 @@ export function useRoom(playerName = "Player") {
   let reconnectAttempts = 0;
   let suppressReconnect = false;
   let actionFeedbackTimer: number | null = null;
+  let slowActionTimer: number | null = null;
   let offlinePractice: OfflinePracticeSession | null = null;
   let offlineAutomationGeneration = 0;
   let offlineAutomationTimer: number | null = null;
@@ -818,6 +821,10 @@ export function useRoom(playerName = "Player") {
   }
 
   function clearActionFeedbackTimer(): void {
+    if (slowActionTimer !== null) {
+      window.clearTimeout(slowActionTimer);
+      slowActionTimer = null;
+    }
     if (actionFeedbackTimer !== null) {
       window.clearTimeout(actionFeedbackTimer);
       actionFeedbackTimer = null;
@@ -868,6 +875,17 @@ export function useRoom(playerName = "Player") {
       decisionKey,
       visible: false,
     });
+    const targetRoom = room.value;
+    slowActionTimer = window.setTimeout(() => {
+      slowActionTimer = null;
+      const pending = actionFeedback.value;
+      if (!targetRoom || room.value !== targetRoom || !connected.value ||
+          pending?.status !== "pending" || pending.decisionKey !== decisionKey ||
+          decisionTimer.value.decisionKey !== decisionKey || document.visibilityState !== "visible") return;
+      // Keep both the original receipt deadline and the submission lock.
+      actionFeedback.value = { ...pending, message: "网络较慢，正在确认操作…", visible: true };
+      sendConnectionProbe(targetRoom, ACTION_PROBE_TIMEOUT_MS);
+    }, ACTION_SLOW_MS);
     actionFeedbackTimer = window.setTimeout(() => {
       actionFeedbackTimer = null;
       if (actionFeedback.value?.status !== "pending" || actionFeedback.value.decisionKey !== decisionKey) {
@@ -969,14 +987,18 @@ export function useRoom(playerName = "Player") {
     scheduleReconnect(reason, true);
   }
 
-  function sendConnectionProbe(targetRoom: Room) {
+  function sendConnectionProbe(targetRoom: Room, timeoutMs = CONNECTION_PROBE_TIMEOUT_MS) {
     if (
       room.value !== targetRoom ||
       !connected.value ||
-      document.visibilityState !== "visible" ||
-      connectionProbeTimeout !== null
+      document.visibilityState !== "visible"
     ) {
       return;
+    }
+    if (connectionProbeTimeout !== null) {
+      if (timeoutMs === CONNECTION_PROBE_TIMEOUT_MS) return;
+      // Replace a periodic probe with a fresh nonce and the shorter action deadline.
+      clearPendingConnectionProbe();
     }
     const nonce = ++nextConnectionProbeNonce;
     pendingConnectionProbeNonce = nonce;
@@ -992,7 +1014,7 @@ export function useRoom(playerName = "Player") {
       }
       pendingConnectionProbeNonce = 0;
       failStaleConnection(targetRoom, "connection_probe_timeout");
-    }, CONNECTION_PROBE_TIMEOUT_MS);
+    }, timeoutMs);
   }
 
   function startConnectionProbes(targetRoom: Room) {
@@ -1073,7 +1095,7 @@ export function useRoom(playerName = "Player") {
     }
   }
 
-  function scheduleReconnect(reason: string, immediate = false) {
+  function scheduleReconnect(reason: string, immediate = false, tryWhileOffline = false) {
     if (suppressReconnect) {
       return;
     }
@@ -1083,6 +1105,7 @@ export function useRoom(playerName = "Player") {
     const roomId = activeRoomId.value.trim();
     const token = playerToken.value.trim();
     const name = localPlayerName.value.trim();
+    clearActionFeedback();
     if (!roomId || !token || !name) {
       clearConnectionProbeTimers();
       connected.value = false;
@@ -1092,7 +1115,7 @@ export function useRoom(playerName = "Player") {
     clearConnectionProbeTimers();
     connected.value = false;
     clearRestoredNoticeTimer();
-    if (!navigator.onLine) {
+    if (!tryWhileOffline && !navigator.onLine) {
       connectionState.value = "offline";
       joinError.value = "网络已断开，联网后会自动恢复牌局。";
       return;
@@ -1107,7 +1130,7 @@ export function useRoom(playerName = "Player") {
       if (suppressReconnect) {
         return;
       }
-      if (!navigator.onLine) {
+      if (!tryWhileOffline && !navigator.onLine) {
         connectionState.value = "offline";
         joinError.value = "网络已断开，联网后会自动恢复牌局。";
         return;
@@ -1135,7 +1158,9 @@ export function useRoom(playerName = "Player") {
       return;
     }
     clearReconnectTimer();
-    scheduleReconnect("manual_retry", true);
+    // WebViews may lag behind the real network. Allow one manual attempt,
+    // then return to ordinary offline handling if the request fails.
+    scheduleReconnect("manual_retry", true, true);
   }
 
   function handleBrowserOffline() {
@@ -1154,7 +1179,7 @@ export function useRoom(playerName = "Player") {
 
   function handleBrowserOnline() {
     if (offlinePractice) return;
-    if (suppressReconnect || connected.value || !activeRoomId.value || !playerToken.value) {
+    if (suppressReconnect || connected.value || !navigator.onLine || !activeRoomId.value || !playerToken.value) {
       return;
     }
     retryConnection();
@@ -2478,6 +2503,7 @@ export function useRoom(playerName = "Player") {
       return;
     }
     const departingRoom = room.value;
+    const finishedTutorial = Boolean(tutorial.value && state.value?.phase === "ended");
     const departingRoomId = targetRoomId.trim() || activeRoomId.value.trim() || pendingConnectionRoomId;
     suppressReconnect = true;
     activeConnectionSeq += 1;
@@ -2506,7 +2532,10 @@ export function useRoom(playerName = "Player") {
     url.searchParams.delete("new");
     window.history.replaceState(window.history.state, "", url.toString());
     if (departingRoom) {
-      await departingRoom.leave().catch(() => undefined);
+      const leave = departingRoom.leave().catch(() => undefined);
+      // The SDK waits for a server close frame. A finished tutorial must not
+      // block entry into a local game if the socket has gone half-open.
+      if (!finishedTutorial) await leave;
     }
   }
 
