@@ -1,4 +1,5 @@
 import { resolveTableLayout } from "../../client/src/utils/appearance";
+import { revealTool } from "./helpers/settings";
 import { startLobbyAction } from "./helpers/game";
 import { expect, test, type Page } from "@playwright/test";
 
@@ -324,6 +325,10 @@ for (const action of ["kai", "peng"] as const) {
       const state = bridge.getRoomState();
       return [state.responseCard?.id || null, state.targetCard?.id || null, bridge.getDecisionTimer().legalDiscardCardIds.length];
     })).toEqual([null, null, 11]);
+    await revealTool(page, "game-history");
+    await page.getByTestId("game-history").tap();
+    await expect(page.getByTestId("history-entry").first()).toContainText(action === "kai" ? /开 红[俥車]/ : /碰 红[俥車]/);
+    await page.getByTestId("close-history").tap();
 
     await cannon.tap();
     await expect(discard).toBeEnabled();
