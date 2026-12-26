@@ -1,4 +1,5 @@
 import { productVisitId, setOfflinePracticeAnalyticsDisabled } from "@/utils/productAnalytics";
+import { usePracticeStorage } from "@/utils/practiceStorage";
 import { OfflinePracticeSession } from "@game-core/offline-practice-session";
 import { isTutorialStep, isTutorialTrack, type TutorialView } from "@game-core/tutorial";
 import { sessionAudioMuted } from "@/composables/sessionAudio";
@@ -655,7 +656,11 @@ export function useRoom(playerName = "Player") {
   let suppressReconnect = false;
   let actionFeedbackTimer: number | null = null;
   let slowActionTimer: number | null = null;
+  const { hasSavedPractice, practiceStrength, localPracticeStats, setPracticeStrength, restorePractice, savePractice } = usePracticeStorage();
+  const offlineProgressPersistent = ref(false);
   let offlinePractice: OfflinePracticeSession | null = null;
+  let offlineRoundId = "";
+  let savedOfflineRevision = -1;
   let offlineAutomationGeneration = 0;
   let offlineAutomationTimer: number | null = null;
   let offlineAutomationFrame: number | null = null;
@@ -676,8 +681,25 @@ export function useRoom(playerName = "Player") {
     offlineOpeningPresentation = null;
   }
 
+  function persistOfflinePractice(resumeOnLoad: boolean, replace = false): void {
+    if (!offlinePractice) return;
+    if (resumeOnLoad && !replace && savedOfflineRevision === offlinePractice.state.stateRevision) return;
+    offlineProgressPersistent.value = savePractice(offlineRoundId, offlinePractice, resumeOnLoad, replace);
+    savedOfflineRevision = offlinePractice.state.stateRevision;
+  }
+
+  function beginLocalPracticeRound(): void {
+    if (!offlinePractice) return;
+    offlineRoundId = globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random()}`;
+    offlinePractice.setStrength(practiceStrength.value);
+    offlinePractice.startRound();
+    persistOfflinePractice(true, true);
+    beginOfflineOpeningPresentation();
+  }
+
   function applyOfflinePracticeView(): void {
     if (!offlinePractice) return;
+    persistOfflinePractice(true);
     const view = offlinePractice.view();
     const stateRevision = ++offlineViewRevision;
     applySnapshot(offlineOpeningPresentation
@@ -804,7 +826,9 @@ export function useRoom(playerName = "Player") {
       offlinePractice && offlinePractice.state.presentationUntil > Date.now());
   }
 
-  function startOfflinePractice(nameOverride?: string): boolean {
+  function startOfflinePractice(nameOverride?: string, options: { onlyRecent?: boolean; restart?: boolean } = {}): boolean {
+    const saved = options.restart ? null : restorePractice(Boolean(options.onlyRecent));
+    if (options.onlyRecent && !saved) return false;
     cancelOfflineAutomation();
     offlineHiddenAt = null;
     clearOfflineOpeningPresentation();
@@ -817,8 +841,9 @@ export function useRoom(playerName = "Player") {
     offlineViewRevision = 0;
     setOfflinePracticeAnalyticsDisabled(true);
     localPlayerName.value = String(nameOverride ?? playerName).trim().slice(0, 16) || "玩家";
-    offlinePractice = new OfflinePracticeSession(localPlayerName.value);
-    offlinePractice.startRound();
+    offlinePractice = saved?.session ?? new OfflinePracticeSession(localPlayerName.value);
+    savedOfflineRevision = -1;
+    if (saved) offlineRoundId = saved.id;
     room.value = null;
     connected.value = true;
     connectionState.value = "connected";
@@ -826,7 +851,8 @@ export function useRoom(playerName = "Player") {
     mySeatId.value = offlinePractice.humanSeatId;
     activeRoomId.value = "offline-practice";
     joinError.value = "";
-    beginOfflineOpeningPresentation();
+    if (saved) applyOfflinePracticeView();
+    else beginLocalPracticeRound();
     scheduleOfflineAutomation();
     return true;
   }
@@ -2480,8 +2506,7 @@ export function useRoom(playerName = "Player") {
     if (offlinePractice) {
       if (offlineInputLocked() || offlinePractice.state.phase !== "ended") return false;
       cancelOfflineAutomation();
-      offlinePractice.startRound();
-      beginOfflineOpeningPresentation();
+      beginLocalPracticeRound();
       scheduleOfflineAutomation();
       return true;
     }
@@ -2533,6 +2558,7 @@ export function useRoom(playerName = "Player") {
 
   async function leaveRoom(targetRoomId = ""): Promise<void> {
     if (offlinePractice) {
+      if (!offlinePractice.roundResult) persistOfflinePractice(false);
       cancelOfflineAutomation();
       offlineHiddenAt = null;
       clearOfflineOpeningPresentation();
@@ -2686,6 +2712,7 @@ export function useRoom(playerName = "Player") {
     decisionTimer,
     connect,
     startOfflinePractice,
+    hasSavedPractice, practiceStrength, localPracticeStats, setPracticeStrength, offlineProgressPersistent,
     retryConnection,
     clearActionLogs,
     sendAction,

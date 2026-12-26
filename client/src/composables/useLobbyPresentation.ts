@@ -15,7 +15,7 @@ export const lobbyModes: LobbyMode[] = [
   {
     id: "practice_bots" as const,
     name: "单人练习",
-    description: "在本机和 3 位电脑打一局；资源备好后断网也能直接玩，退出或刷新后重新开局。",
+    description: "在本机和 3 位电脑打一局；资源备好后断网也能继续练习。",
     badge: "推荐新手",
     enabled: true,
   },
