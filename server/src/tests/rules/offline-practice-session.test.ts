@@ -597,3 +597,40 @@ test("offline rejects stale three-card Chi without forfeiting Peng or consuming 
   assert.deepEqual(chi?.candidates?.map(candidate => candidate.kind), ["jmp"]);
   assert.ok(session.submitAction({ action: "chi", candidateId: chi?.candidates?.[0]?.id }));
 });
+
+test("offline direct Hu and no-discard Hu count a drawn general or gold exactly once", () => {
+  for (const [color, type, key, score] of [
+    ["red", "jiang", "SingleJiang", 21],
+    ["gold", "gong", "SingleGold", 27],
+  ] as const) {
+    for (const direct of [true, false]) {
+      const session = new OfflinePracticeSession("牌友", createSeededRandom(9));
+      const core = session.gameSession.state;
+      const seat = session.humanSeatId;
+      session.state.phase = "playing";
+      session.state.responsePhase = direct ? "collective" : "local_draw";
+      session.state.players.get(seat)!.declaredKongs = 1;
+      core.playerHands.set(seat, [0, 1, 2].map(i => ({ id: "ju" + i, color: "red", type: "ju" })));
+      core.pendingResponse = createPendingResponse(seat, { id: "drawn", color, type }, "draw");
+
+      if (direct) {
+        assert.ok(session.submitAction({ action: "hu" }));
+        assert.ok(session.advanceAutomation());
+      } else {
+        const chi = session.view().availableActions.find(entry => entry.action === "chi");
+        const single = chi?.candidates?.find(candidate => candidate.kind === "single");
+        assert.ok(single);
+        assert.ok(session.submitAction({ action: "chi", candidateId: single.id }));
+      }
+      assert.ok(session.advanceAutomation());
+      const result = session.view().roundResult;
+      assert.equal(result?.winnerId, seat);
+      const winner = result.players.find(player => player.clientId === seat)!;
+      assert.deepEqual(winner.exposedArea.map(card => card.id), direct ? [] : ["drawn"]);
+      assert.deepEqual(winner.winningGroups.map(group => group.key), direct ? [key] : []);
+      assert.equal(winner.scoreBreakdown.filter(line => line.key.startsWith("HuWin:" + key + ":")).length, 1);
+      assert.equal(winner.totalScore, score);
+      assert.equal(result.players.reduce((sum, player) => sum + player.totalScore, 0), 0);
+    }
+  }
+});
