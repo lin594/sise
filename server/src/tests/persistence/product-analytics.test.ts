@@ -22,6 +22,53 @@ test("analytics rejects sensitive and arbitrary input rather than copying it", (
   assert.equal(event().actor.length, 64);
   assert.notEqual(event().actor, anonymizeEvent({ name: "app_open", id: "test" }, token, secret + "other", "server")!.actor);
 });
+test("lesson and declaration dimensions accept only authoritative fixed values", () => {
+  const lesson = { name: "tutorial_step", id: "room-token", visitId: "room-token", mode: "tutorial", tutorialStep: 1 };
+  const declaration = { name: "declaration_result", id: "room-seat", mode: "friends", outcome: "failed", declarationStage: "fish" };
+  for (const input of [lesson, declaration]) {
+    assert.equal(validateProductEvent(input, "client"), false);
+    assert.equal(validateProductEvent(input, "server"), true);
+  }
+  for (const tutorialStep of [0, 8, 1.5, "1", null, undefined]) {
+    assert.equal(validateProductEvent({ ...lesson, tutorialStep }, "server"), false);
+  }
+  for (const declarationStage of ["other", 1, null, undefined]) {
+    assert.equal(validateProductEvent({ ...declaration, declarationStage }, "server"), false);
+  }
+  assert.equal(validateProductEvent({ ...lesson, mode: "friends" }, "server"), false);
+  assert.equal(validateProductEvent({ ...declaration, mode: "practice" }, "server"), false);
+  assert.equal(validateProductEvent({ ...declaration, outcome: "started" }, "server"), false);
+  assert.equal(validateProductEvent({ ...declaration, durationMs: 100 }, "server"), false);
+  assert.equal(validateProductEvent({ ...lesson, hand: ["card"] }, "server"), false);
+  assert.equal(validateProductEvent({ name: "app_open", id: "x", tutorialStep: 1 }, "client"), false);
+  assert.equal(validateProductEvent({ name: "app_open", id: "x", declarationStage: "fish" }, "client"), false);
+  const serialized = JSON.stringify(anonymizeEvent(lesson, token, secret, "server"));
+  assert.equal(serialized.includes("room-token"), false);
+  assert.equal(serialized.includes(token), false);
+  assert.equal(anonymizeEvent(lesson, token, secret, "server")?.tutorialStep, 1);
+  assert.equal(
+    anonymizeEvent(declaration, token, secret, "server")?.id,
+    anonymizeEvent({ ...declaration, outcome: "ready" }, token, secret, "server")?.id,
+  );
+});
+
+test("reports show an exclusive highest-step distribution and timed declarations outside ordinary funnels", () => {
+  const now = Date.now();
+  const report = summarizeMetrics([{ day: dayNumber(now), counts: {
+    "tutorial:highest:2": "5",
+    "tutorial:highest:7": "2",
+    "declaration:friends:fish:ready": "2",
+    "declaration:friends:fish:failed": "1",
+    "declaration:match:kong:failed": "3",
+  } }], now);
+  assert.deepEqual(report.tutorialHighestStep.map(bucket => bucket.attempts), [0, 5, 0, 0, 0, 0, 2]);
+  assert.deepEqual(report.declarationTimeouts.friends.fish, { submitted: 2, timedOut: 1, rate: 1 / 3 });
+  assert.deepEqual(report.declarationTimeouts.match.kong, { submitted: 0, timedOut: 3, rate: 1 });
+  assert.deepEqual(report.declarationTimeouts.match.fish, { submitted: 0, timedOut: 0, rate: null });
+  assert.equal(report.firstRoundActivation.rate, null);
+  assert.equal(report.playAgain.rate, null);
+});
+
 test("failed and saturated stores never throw into gameplay or retain raw credentials", async () => {
   let release!: () => void;
   const captured: unknown[] = [];
@@ -94,6 +141,39 @@ test("real Redis atomically dedupes events, attributes invite reorder, preserves
     await stores[0].record({ ...round("round_complete", "teaching"), mode: "tutorial" });
     assert.equal(await client.hGet(daily, "activated"), null);
     assert.equal(await client.hGet(daily, "first_completed"), null);
+
+    const lesson = (step: number, visitId: string, at = opening.at) => anonymizeEvent({
+      name: "tutorial_step", id: visitId, visitId, mode: "tutorial", tutorialStep: step,
+    }, token, secret, "server", at)!;
+    await Promise.all(stores.map(store => store.record(lesson(1, "lesson-a"))));
+    await stores[0].record(lesson(3, "lesson-a", opening.at + DAY_MS));
+    await stores[0].record(lesson(2, "lesson-a"));
+    await stores[0].record(lesson(1, "lesson-a"));
+    await stores[0].record(lesson(1, "lesson-b"));
+    assert.equal(await client.hGet(daily, "tutorial:highest:1"), "1");
+    assert.equal(await client.hGet(daily, "tutorial:highest:2"), null);
+    assert.equal(await client.hGet(daily, "tutorial:highest:3"), "1");
+    assert.equal(await client.hGet(`${ANALYTICS_PREFIX}day:${dayNumber(opening.at) + 1}`, "tutorial:highest:3"), null);
+    const lessonKey = `${ANALYTICS_PREFIX}tutorial:${lesson(1, "lesson-a").visit}`;
+    const lessonTtl = await client.pTTL(lessonKey);
+    await stores[0].record(lesson(7, "lesson-a"));
+    assert.equal(await client.hGet(daily, "tutorial:highest:3"), "0");
+    assert.equal(await client.hGet(daily, "tutorial:highest:7"), "1");
+    assert.ok(lessonTtl > 29 * DAY_MS && await client.pTTL(lessonKey) <= lessonTtl);
+
+    const declaration = (stage: "fish" | "kong", outcome: "ready" | "failed") => anonymizeEvent({
+      name: "declaration_result", id: "same-seat-round", mode: "friends", declarationStage: stage, outcome,
+    }, token, secret, "server", opening.at)!;
+    await stores[0].record(declaration("fish", "ready"));
+    await stores[1].record(declaration("fish", "failed"));
+    await stores[1].record(declaration("kong", "failed"));
+    assert.equal(await client.hGet(daily, "declaration:friends:fish:ready"), "1");
+    assert.equal(await client.hGet(daily, "declaration:friends:fish:failed"), null);
+    assert.equal(await client.hGet(daily, "declaration:friends:kong:failed"), "1");
+    assert.equal(await client.hGet(daily, "activated"), null);
+    assert.equal(await client.hGet(daily, "first_completed"), null);
+    assert.equal(await client.hGet(daily, "replay_started"), null);
+
     await stores[0].record(round("round_start", "r1"));
     await stores[0].record(round("round_complete", "r1"));
     await stores[0].record(round("round_complete", "r1"));

@@ -1,4 +1,5 @@
-import { dayLabel, dayNumber, HISTOGRAM_BOUNDS } from "./events.js";
+import { DECLARATION_STAGES, dayLabel, dayNumber, HISTOGRAM_BOUNDS } from "./events.js";
+import { tutorialPlayableSteps } from "../game-core/tutorial.js";
 export function summarizeMetrics(rows: Array<{ day: number; counts: Record<string, string> }>, now = Date.now()) {
   const today = dayNumber(now);
   const sum = (field: string, filter = (_: number) => true) => rows.filter(row => filter(row.day)).reduce((n, row) => n + Number(row.counts[field] ?? 0), 0);
@@ -27,10 +28,19 @@ export function summarizeMetrics(rows: Array<{ day: number; counts: Record<strin
     const quantile = (q: number) => { let count = 0; return samples ? buckets.find(b => { count += b.count; return count >= Math.ceil(samples * q); })?.upperBoundMs ?? null : null; };
     return [mode, { samples, p50UpperBoundMs: quantile(.5), p95UpperBoundMs: quantile(.95) }];
   }));
+  const declarationTimeouts = Object.fromEntries(["friends", "match"].map(mode => [mode, Object.fromEntries(
+    DECLARATION_STAGES.map(stage => {
+      const submitted = sum(`declaration:${mode}:${stage}:ready`);
+      const timedOut = sum(`declaration:${mode}:${stage}:failed`);
+      return [stage, { submitted, timedOut, rate: ratio(timedOut, submitted + timedOut).rate }];
+    }),
+  )]));
   return {
     daysWithData: rows.length, through: dayLabel(today), timezone: "Asia/Shanghai",
     contextHints: { shown: events("context_hint_shown", "client"), disabled: events("context_hint_disabled", "client") },
     tutorialCompletion: ratio(sum("events:server:round_complete:tutorial:started"), sum("events:server:round_start:tutorial:started")),
+    tutorialHighestStep: tutorialPlayableSteps.map((_, index) => ({ step: index + 1, attempts: sum(`tutorial:highest:${index + 1}`) })),
+    declarationTimeouts,
     firstRoundActivation: ratio(sum("activated"), sum("visitors")),
     firstRoundCompletion: ratio(sum("first_completed"), sum("activated")),
     invitationJoin: ratio(sum("invite_joined"), sum("invite_opened")),

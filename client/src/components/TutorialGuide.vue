@@ -19,7 +19,7 @@
 
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from "vue";
-import type { TutorialStep } from "@game-core/tutorial";
+import { tutorialStepNumber, type TutorialStep } from "@game-core/tutorial";
 import type { ActionType, AvailableAction, TutorialTrack } from "@/types/game";
 
 const props = defineProps<{
@@ -76,8 +76,7 @@ const lessons: Record<TutorialTrack, Record<Exclude<TutorialStep, "retry">, Less
 };
 
 const expectedActions: Partial<Record<TutorialStep, ActionType>> = { grab: "pass", eat: "chi", peng: "peng", hu: "hu" };
-const steps = ["intro", "grab", "eat", "discard_chi", "peng", "discard_peng", "hu"];
-const stepNumber = computed(() => steps.indexOf(props.step) + 1);
+const stepNumber = computed(() => tutorialStepNumber(props.step));
 const lesson = computed(() => props.step === "retry" ? undefined : lessons[props.track][props.step]);
 const ready = computed(() => {
   if (props.step === "discard_chi" || props.step === "discard_peng") return props.canDiscard;

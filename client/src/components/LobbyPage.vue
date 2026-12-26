@@ -126,9 +126,9 @@
         >{{ invitePending === "share" ? "正在打开…" : "分享四色牌" }}</button>
       </div>
 
-      <a v-if="modes.length" class="repository-link" data-testid="repository-link"
-        href="https://github.com/lin594/sise" target="_blank" rel="noopener noreferrer"
-        aria-label="联系我们，打开 GitHub 仓库（新窗口）">联系我们 · GitHub ↗</a>
+      <button v-if="modes.length" ref="feedbackButton" class="ghost feedback-link" type="button"
+        data-testid="open-player-feedback" aria-haspopup="dialog" :aria-expanded="feedbackOpen"
+        @click="feedbackOpen = true">反馈体验</button>
 
       <div v-if="roomMode === 'friends' && roomId" class="invite-card">
         <div>
@@ -410,6 +410,10 @@
         @start="emit('start-tutorial', $event)" />
     </Teleport>
 
+    <Teleport v-if="modes.length && feedbackOpen" to=".layout">
+      <PlayerFeedbackDialog @close="closeFeedback" />
+    </Teleport>
+
     <Teleport v-if="guestProfileOpen" to=".layout">
       <div
         class="waiting-leave-mask guest-profile-mask"
@@ -527,6 +531,7 @@
 import { computed, nextTick, onUnmounted, ref, watch } from "vue";
 import CardComp from "./Card.vue";
 import TutorialEntryDialog from "./TutorialEntryDialog.vue";
+import PlayerFeedbackDialog from "./PlayerFeedbackDialog.vue";
 import { meldExamples } from "@/utils/cardExamples";
 import type { PracticeStrength } from "@game-core/offline-practice-session";
 import { parseFriendRoomInput } from "@/utils/friendRoomInput";
@@ -631,6 +636,15 @@ function requestRules(event: MouseEvent): void {
     emit("open-rules", event.currentTarget);
   }
 }
+
+const feedbackOpen = ref(false);
+const feedbackButton = ref<HTMLButtonElement>();
+async function closeFeedback(): Promise<void> {
+  feedbackOpen.value = false;
+  await nextTick();
+  feedbackButton.value?.focus();
+}
+watch(() => props.modes.length, count => { if (!count) feedbackOpen.value = false; });
 
 const tutorialEntryRef = ref<HTMLButtonElement | null>(null);
 const tutorialEntryOpen = ref(false);
@@ -928,6 +942,10 @@ async function closeGuestProfile(): Promise<void> {
 }
 
 function handleNavigationBack(): boolean {
+  if (feedbackOpen.value) {
+    void closeFeedback();
+    return true;
+  }
   if (joinRoomOpen.value) {
     void closeJoinRoom();
     return true;
@@ -960,6 +978,7 @@ function trapGuestProfileFocus(event: KeyboardEvent): void {
 defineExpose({
   tutorialEntryOpen,
   joinRoomOpen,
+  feedbackOpen,
   handleNavigationBack,
   requestLeaveRoom,
 });
@@ -1009,6 +1028,7 @@ function trapLeaveFocus(event: KeyboardEvent): void {
 .practice-stats-heading { margin: .65rem 0 0; font-size: .95rem; }
 .guest-profile-stats.practice-stats { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 
+.feedback-link { justify-self: center; min-height: 44px; }
 .join-room-entry { justify-self: end; }
 .join-room-input-row .visually-hidden { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); overflow: hidden; }
 .join-room-mask {
@@ -1045,8 +1065,6 @@ function trapLeaveFocus(event: KeyboardEvent): void {
   color: var(--ui-text, #e2e8f0);
   font-size: max(0.875rem, var(--lobby-control-font, 14px));
 }
-.repository-link { display: flex; align-items: center; justify-content: center; min-height: 44px; padding: 8px 12px; color: var(--ui-accent-text); text-underline-offset: 3px; }
-.repository-link:focus-visible { outline: 2px solid currentColor; outline-offset: -2px; border-radius: 8px; }
 .lobby {
   --lobby-control-height: 44px;
   --lobby-control-font: 14px;
@@ -2184,7 +2202,6 @@ function trapLeaveFocus(event: KeyboardEvent): void {
 :global(html[data-skin="puxian-house"] .mode-selection .practice-card) { --ui-success-text: #245b43; }
 :global(html[data-skin="puxian-house"] .mode-selection .mode-share-card) { background-color: #f6e7ce; }
 :global(html[data-skin="puxian-house"] .mode-selection .guest-profile-summary) { background: #f6e7ce; }
-:global(html[data-skin="puxian-house"] .mode-selection .repository-link) { color: #f6dfb8; }
 :global(html[data-skin="puxian-house"] .layout:has(.lobby.mode-selection)) { background: #e1c9a9; }
 :global(html[data-skin="puxian-house"] .lobby.mode-selection) { width: min(100%, 1120px); margin-inline: auto; }
 .mode-selection .lobby-kicker, .mode-selection .lobby-rule-tip { display: none; }

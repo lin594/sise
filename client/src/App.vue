@@ -1342,11 +1342,12 @@ const gameToolsRef = ref<{
 const lobbyPageRef = ref<{
   tutorialEntryOpen: boolean;
   joinRoomOpen: boolean;
+  feedbackOpen: boolean;
   handleNavigationBack: () => boolean;
   requestLeaveRoom: () => Promise<void>;
 } | null>(null);
 const roomNavigationProtected = computed(() =>
-  hasLobbySession.value || isConnectingWithoutState.value || Boolean(lobbyPageRef.value?.tutorialEntryOpen || lobbyPageRef.value?.joinRoomOpen)
+  hasLobbySession.value || isConnectingWithoutState.value || Boolean(lobbyPageRef.value?.tutorialEntryOpen || lobbyPageRef.value?.joinRoomOpen || lobbyPageRef.value?.feedbackOpen)
 );
 const { inviteCopyFallbackUrl, inviteQrUrl, inviteQrRoomId, inviteActionPending, copyInviteLink, shareInviteLink, shareGame, showInviteQr, closeInviteQr, closeInviteCopyFallback } = useInviteActions({ activeRoomId, globalError, showGlobalNotice });
 const canShareInvite = true;

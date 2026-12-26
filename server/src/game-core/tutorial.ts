@@ -4,7 +4,12 @@ export function isTutorialTrack(value: unknown): value is TutorialTrack {
   return value === "beginner" || value === "mahjong";
 }
 
-const tutorialSteps = ["intro", "grab", "eat", "discard_chi", "peng", "discard_peng", "hu", "complete", "retry"] as const;
+export const tutorialPlayableSteps = ["intro", "grab", "eat", "discard_chi", "peng", "discard_peng", "hu"] as const;
+const tutorialSteps = [...tutorialPlayableSteps, "complete", "retry"] as const;
+
+export function tutorialStepNumber(step: TutorialStep): number {
+  return tutorialPlayableSteps.findIndex(value => value === step) + 1;
+}
 export type TutorialStep = typeof tutorialSteps[number];
 
 export function isTutorialStep(value: unknown): value is TutorialStep {

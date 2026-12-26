@@ -11,6 +11,7 @@ import { monitor } from "@colyseus/monitor";
 import { WebSocketTransport } from "@colyseus/ws-transport";
 import { createIsolatedPracticeRoomId } from "./http/practice-room-creation.js";
 import { createGuestProfileHandlers } from "./http/guest-profile-api.js";
+import { createFeedbackRouter } from "./http/feedback.js";
 import { createInvitePageHandler, createPublicSharePageHandler } from "./http/invite-page.js";
 import { readPrivateStateToken } from "./http/private-state-auth.js";
 import { createRateLimitMiddleware, parseBoundedInteger } from "./http/rate-limit.js";
@@ -26,6 +27,7 @@ import { getRegisteredRoom, getRegisteredRooms } from "./rooms/room-registry.js"
 import { createGuestProfileStore } from "./profiles/redis-guest-profile-store.js";
 import { configureGuestProfileStore } from "./profiles/guest-profile-runtime.js";
 import { createRoomSnapshotStore } from "./persistence/room-snapshot-store.js";
+import { createFeedbackStore } from "./persistence/feedback-store.js";
 import {
   RoomSnapshotRuntime,
   beginRoomSnapshotShutdown,
@@ -53,6 +55,7 @@ configureGuestProfileStore(guestProfileStore);
 const roomSnapshotRuntime = new RoomSnapshotRuntime(createRoomSnapshotStore(process.env.REDIS_URL));
 configureRoomSnapshotRuntime(roomSnapshotRuntime);
 const guestProfileHandlers = createGuestProfileHandlers(guestProfileStore);
+const feedbackStore = createFeedbackStore(process.env.REDIS_URL, runtimeEnv === "production");
 const gameServer = new Server({
   transport: new WebSocketTransport({
     server,
@@ -72,6 +75,7 @@ matchMaker.controller.getCorsHeaders = (headers) => {
   return buildCorsOriginHeaders(origin, originPolicy);
 };
 
+app.use("/feedback", createCorsMiddleware(originPolicy), createFeedbackRouter(feedbackStore));
 app.use(express.json());
 app.use(createCorsMiddleware(originPolicy));
 
@@ -205,6 +209,7 @@ gameServer.onBeforeShutdown(async () => {
 });
 
 gameServer.onShutdown(async () => {
+  feedbackStore.close?.();
   await Promise.all([
     analytics?.close() ?? Promise.resolve(),
     closeRoomSnapshotRuntime(),
