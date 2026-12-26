@@ -10,6 +10,7 @@ export interface RecoveryPendingResponse {
   ownerId: string;
   card: Card;
   collectives: Array<[string, { action: ActionType; candidateId?: string }]>;
+  collectiveResolved?: boolean;
   responsePhaseAfterNoResponse?: "local_upper" | "local_draw";
 }
 

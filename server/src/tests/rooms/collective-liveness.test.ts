@@ -132,3 +132,14 @@ test("temporary takeover defers declarations until the actual declaration stage"
   t.mock.timers.tick(remaining);
   assert.equal(player.declaredReady, true);
 });
+
+test("a fresh card during the opening transition still offers the practice player Peng", (t) => {
+  const { room } = setup(t, "practice");
+  room.state.loopStage = "transition";
+  room.playerHands.set("B", [card("first"), card("second"), card("spare", "shi")]);
+  room.tickBots();
+  assert.equal(room.state.responsePhase, "collective");
+  assert.equal(room.collectiveResponderId, "B");
+  assert.equal(room.getAvailableActions("B").find((entry: any) => entry.action === "peng").enabled, true);
+  assert.equal(room.buildDecisionTimerSnapshot("B").untimed, true);
+});

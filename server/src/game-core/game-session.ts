@@ -35,6 +35,7 @@ export interface PendingResponse {
   ownerId: string;
   card: Card;
   collectives: Map<string, { action: ActionType; candidateId?: string }>;
+  collectiveResolved?: boolean;
   responsePhaseAfterNoResponse?: "local_upper" | "local_draw";
 }
 

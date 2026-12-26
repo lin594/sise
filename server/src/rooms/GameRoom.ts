@@ -729,6 +729,7 @@ export class FourColorGameRoom extends Room<{ state: GameState }> {
               ownerId: this.pendingResponse.ownerId,
               card: { ...this.pendingResponse.card },
               collectives: [...this.pendingResponse.collectives].map(([seatId, choice]) => [seatId, { ...choice }]),
+              collectiveResolved: this.pendingResponse.collectiveResolved,
               responsePhaseAfterNoResponse: this.pendingResponse.responsePhaseAfterNoResponse,
             }
           : null,
@@ -790,6 +791,7 @@ export class FourColorGameRoom extends Room<{ state: GameState }> {
           collectives: new Map(
             privateState.pendingResponse.collectives.map(([seatId, choice]) => [seatId, { ...choice }]),
           ),
+          collectiveResolved: privateState.pendingResponse.collectiveResolved,
           responsePhaseAfterNoResponse: privateState.pendingResponse.responsePhaseAfterNoResponse,
         }
       : null;
@@ -3152,6 +3154,7 @@ export class FourColorGameRoom extends Room<{ state: GameState }> {
     this.state.currentTurnPlayerId = plan.localOwnerId;
     this.clearBotTimer();
     this.resetCollectivePolling();
+    pending.collectiveResolved = true;
     this.state.loopStage = "transition";
     if (this.localTransitionDelayMs <= 0) {
       this.state.responseEndsAt = 0;
@@ -3162,7 +3165,7 @@ export class FourColorGameRoom extends Room<{ state: GameState }> {
     this.collectiveTimer = setTimeout(() => {
       this.collectiveTimer = null;
       this.state.responseEndsAt = 0;
-      if (this.state.phase !== "playing" || this.pendingResponse !== pending || this.state.loopStage !== "transition") {
+      if (this.state.phase !== "playing" || this.pendingResponse !== pending || !pending.collectiveResolved) {
         return;
       }
       this.enterOwnerLocalPhaseAfterNoResponse(ownerId);
@@ -4190,7 +4193,7 @@ export class FourColorGameRoom extends Room<{ state: GameState }> {
     // The collective result is final during the delayed local handoff. A
     // reconnect or autoplay toggle may cancel the timer and change lastAction.
     if (pending && this.state.phase === "playing" && this.state.responsePhase === "collective" &&
-        this.state.loopStage === "transition") {
+        pending.collectiveResolved) {
       this.clearCollectiveTimer();
       this.enterOwnerLocalPhaseAfterNoResponse(pending.ownerId);
       return;
