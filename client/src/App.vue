@@ -53,6 +53,15 @@
             :aria-pressed="displayPreferences.seniorMode"
             @click="displayPreferences.seniorMode = !displayPreferences.seniorMode"
           >长辈版<span v-if="displayPreferences.seniorMode" aria-hidden="true"> ✓</span></button>
+          <button
+            v-if="isPlaying"
+            type="button"
+            class="hand-grouping"
+            data-testid="toggle-hand-grouping"
+            :aria-pressed="groupHand"
+            :aria-label="groupHand ? '理牌，当前按牌组，切回花色' : '理牌，当前按花色，切换为牌组'"
+            @click="groupHand = !groupHand"
+          >{{ groupHand ? "花色" : "理牌" }}</button>
           <span v-if="showGameTools" class="compact-game-slogan">象棋魂 · 麻将韵 · 纸牌趣</span>
         </div>
         <p v-if="!showGameTools" class="top-slogan">象棋魂·麻将韵·纸牌趣——四色牌，一局见真章！</p>
@@ -296,6 +305,8 @@
         :viewport-transformed="isRotatedPhonePortrait || hasViewportHinge"
         :viewport-transform-key="`${viewportWidth}x${viewportHeight}:${viewportLeft},${viewportTop}:${isRotatedPhonePortrait ? 'rotated' : 'native'}`"
         :quick-phrase="quickPhrase"
+        :group-hand="groupHand"
+        :double-click-discard="displayPreferences.seniorMode ? displayPreferences.seniorDoubleClickDiscard : displayPreferences.doubleClickDiscard"
         :send-discard="sendDiscardCard"
         @submit-action="onPanelSubmit"
       >
@@ -1209,6 +1220,8 @@ const {
   viewportLeft,
   viewportTop,
 } = useResponsiveViewport(viewportGeometryBusy);
+const groupHand = ref(false);
+watch(isPlaying, playing => { if (!playing) groupHand.value = false; });
 const { displayPreferences, showCardColorAssist } = useDisplayPreferences();
 const resolvedTableLayout = ref(resolveTableLayout(displayPreferences.value.tableLayout, effectiveWidth.value, effectiveHeight.value));
 watch(() => [displayPreferences.value.tableLayout, effectiveWidth.value, effectiveHeight.value] as const, ([layout, width, height], _, onCleanup) => {
@@ -2502,6 +2515,28 @@ watch(
   display: flex;
   align-items: center;
   gap: 0.5rem;
+}
+
+.hand-grouping {
+  flex: none;
+  min-width: 48px;
+  height: min(44px, calc(var(--game-header-height) - 2px));
+  padding: 0 7px;
+  border-radius: 7px;
+  border: 1px solid var(--ui-border, #64748b);
+  color: var(--ui-text, #fff);
+  background: var(--ui-raised, #1e293b);
+  font: 700 16px/1.2 system-ui, sans-serif;
+  cursor: pointer;
+}
+.hand-grouping[aria-pressed="true"] { background: #ffe3a1; color: #392719; }
+.hand-grouping:focus-visible { outline: 3px solid #ffbe58; outline-offset: 1px; }
+@container (max-width: 15rem) {
+  .brand-lockup:has(.hand-grouping) { gap: 4px; }
+  .brand-lockup:has(.hand-grouping) .brand-suits { display: none; }
+}
+@container (max-width: 12rem) {
+  .brand-lockup:has(.hand-grouping) h1 { display: none; }
 }
 
 .brand-suits {

@@ -42,7 +42,7 @@
         type="button"
         :data-testid="`action-${item.key}`"
         class="btn"
-        :class="{ enabled: isActionEnabled(item), 'primary-action': item.action === 'chi' }"
+        :class="{ enabled: isActionEnabled(item), 'primary-action': item.action === 'chi', 'deferred-action': item.deferred }"
         :disabled="!isActionEnabled(item)"
         :aria-label="actionAccessibleLabel(item)"
         @click="onClick(item)"
@@ -230,15 +230,27 @@ function actionText(item: PanelAction): string {
 }
 
 function actionAccessibleLabel(item: PanelAction): string {
+  if (item.deferredKind === "pass") return "提前抓，轮到你时自动执行";
   if (item.action === "chi" && item.deferred) {
     return "提前吃，确认即放弃本轮胡、开、碰，轮到你且来牌仍可吃时自动执行";
   }
   return actionText(item);
 }
 
+// The shortcut uses the same submission lock, deferred flag and submit event
+// as the ordinary Chi button, including GameBoard's forfeiture confirmation.
+function submitSelectedChi(): void {
+  const chi = normalized.value.find(item => item.action === "chi");
+  if (chi && props.selectedChiCandidateId) onClick(chi);
+}
+
+defineExpose({ submitSelectedChi });
+
 function onClick(item: PanelAction): void {
   if (!isActionEnabled(item)) return;
-  busy.value = true;
+  // The confirmation dialog blocks repeat taps. Keep Hu focusable on cancel.
+  busy.value = !(["pass", "peng", "chi"].includes(item.action) &&
+    normalized.value.some(option => option.action === "hu" && option.enabled));
   if (item.deferredKind === "pass") {
     emit("submit", { action: "pass", deferred: true });
   } else if (item.action === "chi") {
@@ -252,7 +264,7 @@ function onClick(item: PanelAction): void {
   } else {
     emit("submit", item.action);
   }
-  window.setTimeout(() => {
+  if (busy.value) window.setTimeout(() => {
     busy.value = false;
   }, 220);
 }
@@ -335,6 +347,23 @@ function onClick(item: PanelAction): void {
 .btn.primary-action.enabled {
   border-color: #f59e0b;
   background: var(--ui-raised, #b45309);
+}
+
+.btn.deferred-action {
+  display: inline-grid;
+  place-content: center;
+  justify-items: center;
+  gap: 1px;
+  padding-block: 1px;
+  line-height: 1.1;
+}
+.btn.deferred-action::before {
+  content: "预选";
+  padding-inline: 3px;
+  border-radius: 3px;
+  font: 700 13px/1.1 system-ui, sans-serif;
+  background: #ffe6a1;
+  color: #482600;
 }
 
 .btn:disabled,

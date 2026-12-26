@@ -7,6 +7,7 @@
       'crowded-action-dock': crowdedActionDock,
       'hand-overflow': handHasOverflow,
       'two-row-hand': twoRowHand,
+      'senior-hand': props.seniorMode,
       'rotated-scroll': props.viewportTransformKey?.endsWith(':rotated'),
       'dealer-ceremony-active': Boolean(dealerReveal),
       'board-declaring': state?.phase === 'declaring',
@@ -638,6 +639,7 @@
         <slot name="declaration" />
         <ChiChoices
           v-if="visibleChiChoices.length && responseCard"
+          :key="`${chiSelectionContextKey}|${props.decisionKey}|${props.responsePhase}`"
           :choices="visibleChiChoices"
           :senior-mode="seniorMode"
           :target="responseCard"
@@ -645,9 +647,11 @@
           :can-clear="Boolean(selectedChiCandidate || selectedChiCardIds.length)"
           @clear="clearChiSelection()"
           @choose="selectChiChoice"
+          @confirm="actionPanelRef?.submitSelectedChi()"
         />
         <ActionPanel
           v-if="props.state?.phase === 'playing' && (canAct || canDiscard)"
+          ref="actionPanelRef"
           class="embedded-actions action-dock"
           fixed-status
           :actions="props.actions ?? []"
@@ -768,6 +772,7 @@
               :key="`me-${card.id}`"
               :data-testid="`hand-card-${card.id}`"
               :data-card-id="card.id"
+              :data-group-boundary="groupedHand?.boundaries.has(card.id) ? 'true' : undefined"
               class="hand-card"
               :class="{
                 'mode-large': appliedOwnCardMode === 'large',
@@ -784,7 +789,7 @@
               :aria-label="isDealConcealedCard(card.id) ? undefined : handCardAccessibleLabel(card)"
               :tabindex="isDealConcealedCard(card.id) ? -1 : undefined"
               :disabled="isDealConcealedCard(card.id) || Boolean(discardingCardId) || (!canSelectHandCard(card) && !canExplainDiscardProtection(card))"
-              @click="selectHandCard(card.id)"
+              @click="selectHandCard(card, $event)"
               @dblclick.prevent="ensureHandCardSelected(card.id)"
             >
               <span v-if="state?.phase === 'declaring' && declarationMarks?.fish.includes(card.id)" class="hand-mark fish-mark">鱼</span>
@@ -837,6 +842,18 @@
         </div>
       </div>
     </Teleport>
+    <TableDialog
+      v-if="forfeitRequest"
+      id="forfeit-hu-dialog"
+      alert
+      title="当前可以胡牌，确定放弃吗？"
+      @close="cancelForfeit"
+    >
+      <div class="forfeit-options">
+        <button type="button" class="primary" @click="cancelForfeit">返回胡牌</button>
+        <button type="button" @click="confirmForfeit">确定放弃</button>
+      </div>
+    </TableDialog>
     <div class="fx-layer">
       <div
         v-for="flight in flights"
@@ -855,9 +872,11 @@
 <script setup lang="ts">
 import type { ListeningHints } from "@/types/game";
 import { computed, nextTick, onMounted, onUnmounted, onBeforeUpdate, onUpdated, ref, watch } from "vue";
+import TableDialog from "./TableDialog.vue";
 import ActionPanel from "./ActionPanel.vue";
 import ChiChoices from "./ChiChoices.vue";
 import { chiChoices } from "@/utils/chiChoices";
+import { groupHandCards } from "@/utils/cardSort";
 import CardBack from "./CardBack.vue";
 import CardComp from "./Card.vue";
 import PlayerStatusIcon from "./PlayerStatusIcon.vue";
@@ -949,6 +968,8 @@ const props = defineProps<{
   mySeatId: string;
   canDiscard?: boolean;
   sendDiscard: (cardId: string) => boolean;
+  groupHand?: boolean;
+  doubleClickDiscard?: boolean;
   actions?: AvailableAction[];
   canAct?: boolean;
   isCurrentTurn?: boolean;
@@ -1046,6 +1067,7 @@ const quickPhraseSpeakerName = computed(() => {
 const discardingCardId = ref<string | null>(null);
 const selectedDiscardCardId = ref<string | null>(null);
 const discardProtectionMessage = ref("");
+const actionPanelRef = ref<InstanceType<typeof ActionPanel> | null>(null);
 const selectedChiCardIds = ref<string[]>([]);
 const chiDraftCleared = ref(false);
 const chiAutoSelectionBlockedKey = ref("");
@@ -1807,10 +1829,15 @@ const displayPrivateHand = computed<Card[]>(() => {
   return props.privateHand.slice(0, limit);
 });
 const visibleHandCardIds = computed(() => new Set(displayPrivateHand.value.map((card) => card.id)));
+const groupedHand = computed(() =>
+  props.groupHand && props.state?.phase === "playing" && !handPresentationBusy.value
+    ? groupHandCards(displayPrivateHand.value)
+    : null,
+);
 const handLayoutCards = computed<Card[]>(() =>
   props.handLayout !== "paged" && handPresentationBusy.value
     ? props.privateHand
-    : displayPrivateHand.value,
+    : groupedHand.value?.cards ?? displayPrivateHand.value,
 );
 // Eleven columns keep a full 21-card hand in reading order on a spacious display.
 const twoRowHand = computed(() => props.seniorMode && props.roomForTwoHandRows
@@ -2313,7 +2340,9 @@ function isDiscardProtectedCard(card: Card): boolean {
 }
 
 function canExplainDiscardProtection(card: Card): boolean {
-  return canDiscard.value && !chiSelectionDraftActive.value && isDiscardProtectedCard(card);
+  return props.state?.phase === "playing" && !handPresentationBusy.value &&
+    !selfPlayer.value?.isBot && !selfPlayer.value?.isAutoPlay &&
+    !chiSelectionDraftActive.value && isDiscardProtectedCard(card);
 }
 
 function explainProtectedDiscard(card: Card): void {
@@ -2336,8 +2365,27 @@ function selectDiscardCard(cardId: string): void {
   selectedDiscardCardId.value = selectedDiscardCardId.value === cardId ? null : cardId;
 }
 
-function selectHandCard(cardId: string): void {
+// Touch browsers do not consistently dispatch dblclick. Require two pointer
+// clicks on the same legal id during one discard decision. Keyboard activation
+// continues to use the dedicated confirmation button.
+let firstDiscardClick: { id: string; at: number } | null = null;
+watch([canDiscard, () => props.decisionKey, () => props.groupHand, () => props.doubleClickDiscard], () => {
+  firstDiscardClick = null;
+});
+
+function selectHandCard(card: Card, event: MouseEvent): void {
+  const cardId = card.id;
+  const previousClick = firstDiscardClick;
+  firstDiscardClick = null;
   if (!chiSelectionDraftActive.value) {
+    if (props.doubleClickDiscard && event.detail > 0 && canDiscardCard(card)) {
+      if (previousClick?.id === cardId && event.timeStamp - previousClick.at <= 350) {
+        selectedDiscardCardId.value = cardId;
+        confirmDiscard();
+        return;
+      }
+      firstDiscardClick = { id: cardId, at: event.timeStamp };
+    }
     selectDiscardCard(cardId);
     return;
   }
@@ -2354,6 +2402,7 @@ function selectHandCard(cardId: string): void {
 }
 
 function ensureHandCardSelected(cardId: string): void {
+  if (discardingCardId.value) return;
   if (!chiSelectionDraftActive.value) {
     const picked = props.privateHand.find((card) => card.id === cardId);
     if (picked && canPreselectDiscardCard(picked)) {
@@ -2411,6 +2460,9 @@ function updateHandLayoutState(): void {
   const panelStyle = panel ? getComputedStyle(panel) : null;
   const available = panel ? panel.clientWidth - (parseFloat(panelStyle!.paddingLeft) || 0) - (parseFloat(panelStyle!.paddingRight) || 0) : viewport?.clientWidth ?? 0;
   const count = handLayoutCards.value.length;
+  const boundary = hand.querySelector<HTMLElement>('[data-group-boundary="true"]');
+  const groupSpacing = boundary ? (parseFloat(getComputedStyle(boundary).marginInlineStart) || 0) *
+    (groupedHand.value?.boundaries.size ?? 0) : 0;
   // Keep landing rectangles stable during motion unless the hand outgrows
   // the count that the single-row scale was measured for.
   const keepGeometry = handScaleReady.value && (props.handLayout === "paged" || count <= handScaleCardCount)
@@ -2431,7 +2483,7 @@ function updateHandLayoutState(): void {
       const padding = parseFloat(style.paddingLeft) + parseFloat(style.paddingRight);
       // Single mode fits every authoritative card, including concealed opening cards.
       // Only paged mode reserves toolbar space and enforces large touch targets.
-      const spacing = padding + gap * Math.max(0, count - 1) + 4;
+      const spacing = padding + gap * Math.max(0, count - 1) + groupSpacing + 4;
       needsOverflow = false;
       const fit = (available - spacing) / (naturalWidth * count);
       const nextScale = Math.min(1, Math.max(0.01, fit));
@@ -2447,7 +2499,7 @@ function updateHandLayoutState(): void {
     handScale.value = 1;
     const cards = Array.from(hand.querySelectorAll<HTMLElement>('.hand-card'));
     const style = getComputedStyle(hand);
-    needsOverflow = cards.reduce((width, card) => width + card.offsetWidth, 0)
+    needsOverflow = cards.reduce((width, card) => width + card.offsetWidth, groupSpacing)
       + (parseFloat(style.columnGap) || 0) * Math.max(0, cards.length - 1)
       + (parseFloat(style.paddingLeft) || 0) + (parseFloat(style.paddingRight) || 0) > available + 2;
   }
@@ -2709,7 +2761,33 @@ function resetChiDraft(): void {
   chiValidationMessage.value = "";
 }
 
-function onSubmitAction(request: ActionRequest): void {
+const forfeitRequest = ref<ActionRequest | null>(null);
+const canHu = computed(() => canAct.value && props.actions?.some(item => item.action === "hu" && item.enabled));
+
+// Never apply a confirmation to a new card, decision or set of candidates.
+watch([canHu, () => props.decisionKey, chiSelectionContextKey, () => props.responsePhase,
+  () => props.actions?.map(item => [item.action, item.enabled, item.deferred,
+    ...(item.candidates?.map(candidate => candidate.id) ?? [])].join(":")).join("|")],
+  () => { forfeitRequest.value = null; });
+
+function cancelForfeit() {
+  forfeitRequest.value = null;
+  void nextTick(() => boardRef.value?.querySelector<HTMLButtonElement>('[data-testid="action-hu"]')?.focus());
+}
+
+function confirmForfeit() {
+  const request = forfeitRequest.value;
+  forfeitRequest.value = null;
+  if (request && canHu.value) onSubmitAction(request, true);
+}
+
+function onSubmitAction(request: ActionRequest, confirmed = false): void {
+  const action = typeof request === "string" ? request : request.action;
+  if (!confirmed && canHu.value && ["pass", "peng", "chi"].includes(action) &&
+      (action !== "chi" || selectedChiCandidate.value)) {
+    forfeitRequest.value = request;
+    return;
+  }
   if (typeof request !== "string" && request.action === "chi" && activeChiCandidates.value.length > 0) {
     if (!selectedChiCandidate.value) {
       showChiValidationMessage(selectedChiCardIds.value.length === 0
@@ -3415,7 +3493,7 @@ watch(
 
 // Settle the new count's scale after mounting, before its first paint.
 watch(
-  () => handLayoutCards.value.map((card) => card.id).join("|"),
+  () => [props.groupHand, handLayoutCards.value.map((card) => card.id).join("|")],
   () => updateHandLayoutState(),
   { flush: "post" },
 );
@@ -3574,6 +3652,8 @@ watch(() => [props.tableLayout, props.tableCardMode, props.ownCardMode, flights.
 </script>
 
 <style scoped>
+.forfeit-options { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+
 .previous-winner-badge { font-size: 10px; line-height: 14px; white-space: nowrap; color: var(--ui-accent-text); }
 .previous-round-summary { margin: 0; max-width: 240px; font-size: 12px; text-align: center; }
 .dealer-count-token { position: absolute; z-index: 32; display: grid; place-items: center; width: 38px; height: 38px; border-radius: 50%; border: 3px solid var(--ui-gold-text, #b87912); background: var(--ui-panel, #fff7df); color: var(--ui-text); box-shadow: 0 0 16px rgba(210, 163, 55, .55); font-size: 25px; font-weight: 850; transform: translate(-50%, -50%); transition: left 480ms ease-in-out, top 480ms ease-in-out; pointer-events: none; }
@@ -6409,6 +6489,9 @@ watch(() => [props.tableLayout, props.tableCardMode, props.ownCardMode, flights.
 .board .hand.single-line .hand-card { width: calc(var(--hand-width) * var(--hand-scale, 1)); min-width: 0; min-height: 0; }
 .board .hand .hand-card:first-child { margin-inline-start: auto; }
 .board .hand .hand-card:last-child { margin-inline-end: auto; }
+.board .hand .hand-card[data-group-boundary] { margin-inline-start: 6px; }
+.board.senior-hand .hand .hand-card[data-group-boundary] { margin-inline-start: 3px; }
+.board.two-row-hand .hand .hand-card[data-group-boundary] { padding-inline-start: 5px; }
 .board .hand .hand-card :deep(.card) { box-sizing: border-box; width: 100%; height: 100%; font-size: calc(var(--hand-font) * var(--hand-scale, 1)); }
 .board .hand-viewport { min-height: 0; }
 .board .self-hand-panel { gap: 0; }
