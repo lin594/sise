@@ -5,7 +5,7 @@ test.use({ hasTouch: true, isMobile: true });
 
 // Replay actual shuffles with an upstream discard, a Chi preview and a
 // competing claim. No fixture replaces the offline session or its choices.
-for (const [action, seed] of [["peng", 55], ["kai", 2983]] as const) {
+for (const [action, seed] of [["peng", 364], ["kai", 2983]] as const) {
   test(`offline ${action} releases the Chi draft and keeps paging readable`, async ({ page }, info) => {
     await page.setViewportSize(action === "kai" ? { width: 375, height: 667 } : { width: 568, height: 320 });
     await page.addInitScript(() => {
@@ -22,7 +22,8 @@ for (const [action, seed] of [["peng", 55], ["kai", 2983]] as const) {
     await finishDeclarationIfNeeded(page);
     const claim = page.getByTestId("action-" + action);
     await expect(claim).toBeEnabled({ timeout: 15_000 });
-    const option = page.locator(".chi-choice").first();
+    await expect(page.locator('.chi-choice[data-kind="pair"]')).toHaveCount(0);
+    const option = page.locator(action === "peng" ? '.chi-choice[data-kind="jmp"]' : '.chi-choice[data-kind="jsx"]');
     if (await option.getAttribute("aria-pressed") !== "true") await option.tap();
     await expect(option).toHaveAttribute("aria-pressed", "true");
     await claim.tap();
