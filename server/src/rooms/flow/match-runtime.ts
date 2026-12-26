@@ -1562,8 +1562,13 @@ export function buildRoundResultPlayers(
     const fishArea = [...(player?.fishArea ?? [])].map((card) => toPlainCard(card));
     const declaredKongs = Math.max(0, Math.floor(Number(player?.declaredKongs ?? 0) || 0));
     const discardCount = player?.discardPile.length ?? 0;
+    // A meld can win immediately without a discard. Its incoming card is
+    // already scored in the public group, even while the response is pending.
+    const response = seatId === winnerId && winnerResponseCard &&
+      !exposedArea.some(card => card.id === winnerResponseCard.id) &&
+      !generalArea.some(card => card.id === winnerResponseCard.id)
+      ? winnerResponseCard : null;
     // A restored draw may already be in the private hand. The solver adds it once.
-    const response = seatId === winnerId ? winnerResponseCard : null;
     const baseHand = response ? hand.filter(card => card.id !== response.id) : hand;
     const resolvedGroups = response
         ? (explainHu(baseHand, response, { minimumHiddenTriplets: declaredKongs }).details ?? []).map((detail) => ({
@@ -1571,19 +1576,15 @@ export function buildRoundResultPlayers(
             cards: detail.cards,
           }))
         : winnerId === seatId ? (explainHand(hand).details ?? []) : [];
-    const splitGroups =
-      winnerId && seatId === winnerId ? splitWinnerResponseGroups(resolvedGroups, winnerResponseCard) : { winningGroups: [], remainingGroups: resolvedGroups };
-    const winningGroups =
-      winnerId && seatId === winnerId
-        ? normalizeWinningResponseGroups(splitGroups.winningGroups, winnerResponseCard)
-        : splitGroups.winningGroups;
+    const splitGroups = splitWinnerResponseGroups(resolvedGroups, response);
+    const winningGroups = normalizeWinningResponseGroups(splitGroups.winningGroups, response);
     const winningHandCardIds = new Set(
       winningGroups.flatMap((group) => group.cards.map((card) => card.id)),
     );
     const handOutsideWinningGroup = hand.filter((card) => !winningHandCardIds.has(card.id));
     const winningGroupConsumesDeclaredKong = winnerId === seatId && winningGroups.some((group) =>
       (group.key === "Quad" || group.key === "JiangQuad" || group.key === "GoldQuad") &&
-      group.cards.some((card) => card.id === winnerResponseCard?.id),
+      group.cards.some((card) => card.id === response?.id),
     );
     const remainingDeclaredKongs = Math.max(0, declaredKongs - (winningGroupConsumesDeclaredKong ? 1 : 0));
     const groupingGoal: PrivateHandGroupingGoal = winnerId === seatId ? "hu" : "mutual";

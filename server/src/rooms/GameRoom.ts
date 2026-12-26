@@ -3366,7 +3366,6 @@ export class FourColorGameRoom extends Room<{ state: GameState }> {
 
   private buildRoundResultPlayers(winnerId: string | null, groups: string[]): RoundResultPlayer[] {
     const response = this.pendingResponse?.card;
-    const alreadyExposed = winnerId && this.state.players.get(winnerId)?.exposedArea.some((card) => card.id === response?.id);
     const players = buildRoundResultPlayersFlow(
       this.playerOrder,
       this.state.players,
@@ -3374,7 +3373,7 @@ export class FourColorGameRoom extends Room<{ state: GameState }> {
       (card) => this.ops.toPlainCard(card),
       winnerId,
       groups,
-      response && !alreadyExposed ? { ...response } : null,
+      response ? { ...response } : null,
     );
     return this.gameSession.settleRound(players);
   }
