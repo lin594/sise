@@ -463,6 +463,7 @@ export function beginCollectiveFromDiscardFlow<Pending>(
 
 export interface EnterDiscardStageDeps<Pending> {
   playerHand: Card[];
+  canDiscardCard: (cardId: string) => boolean;
   declareNoDiscardWin: (ownerId: SeatId, tag: string) => void;
   createPendingResponse: (input: PendingFactory) => Pending;
   setPendingResponse: (pending: Pending) => void;
@@ -480,7 +481,7 @@ export interface EnterDiscardStageDeps<Pending> {
  * 副作用：重置轮询游标、设置 awaitingDiscardOwner，并刷新前端私有手牌。
  */
 export function enterDiscardStageFlow<Pending>(deps: EnterDiscardStageDeps<Pending>, ownerId: SeatId, tag: string): void {
-  const fallback = deps.playerHand.find((card) => !isDiscardRestricted(card)) ?? null;
+  const fallback = deps.playerHand.find((card) => deps.canDiscardCard(card.id));
   if (!fallback) {
     deps.declareNoDiscardWin(ownerId, tag);
     return;

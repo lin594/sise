@@ -143,3 +143,98 @@ test("all five draw-card colors count from the former dealer's opposite", () => 
       { id: color, color, type: color === "gold" ? "gong" : "ma" } as Card), expected);
   }
 });
+
+function upperChariotRoom(hand: Card[]): any {
+  const room = roomWithHand(hand, 0);
+  const card: Card = { id: "upper", color: "red", type: "ju", source: "upper" };
+  room.awaitingDiscardOwnerId = null;
+  room.localTransitionDelayMs = 0;
+  room.state.roomMode = "friends";
+  room.pendingResponse = { ownerId: "D", card, collectives: new Map() };
+  room.state.responsePhase = "collective";
+  room.state.pollOriginPlayerId = "D";
+  room.ops.pushDiscard("D", card);
+  room.ops.setResponseCard(card, "upper");
+  return room;
+}
+
+test("online Kai and Peng clear response and target before the winner discards", () => {
+  for (const action of ["kai", "peng"]) {
+    const room = upperChariotRoom([
+      ...kan("ju", "red", "ju").slice(0, action === "kai" ? 3 : 2),
+      { id: "ma", color: "red", type: "ma" }, { id: "pao", color: "red", type: "pao" }, spare,
+    ]);
+    try {
+      const entries = room.getAvailableActions("A", true);
+      assert.ok(entries.some((entry: any) => entry.action === "chi" && entry.deferred));
+      const candidateId = entries.find((entry: any) => entry.action === action).candidates[0].id;
+      room.executeResponseWinner("A", { action, candidateId });
+      assert.equal(room.state.responseCard.id, "");
+      assert.equal(room.state.targetCard.id, "");
+      assert.equal(room.state.publicDiscardPile.length, 0);
+      assert.deepEqual(room.buildDecisionTimerSnapshot("A").legalDiscardCardIds, ["ma", "pao", "spare"]);
+      room.seatBySession.set("s", "A");
+      room.handleDiscardCard({ sessionId: "s", send: () => {} }, { cardId: "ma" });
+      assert.equal(room.state.targetCard.id, "ma");
+    } finally {
+      room.clearCollectiveTimer();
+    }
+  }
+});
+
+test("online failed collective claims return the same card to a live local decision", () => {
+  for (const action of ["kai", "peng", "chi", "hu"]) {
+    const room = upperChariotRoom([spare]);
+    try {
+      room.executeResponseWinner("A", { action, candidateId: "stale" });
+      assert.equal(room.state.responsePhase, "local_upper");
+      assert.equal(room.pendingResponse.ownerId, "A");
+      assert.equal(room.pendingResponse.card.id, "upper");
+      assert.equal(room.state.players.get("D").discardPile[0].id, "upper");
+      assert.equal(room.state.publicDiscardPile[0].id, "upper");
+      assert.deepEqual(room.playerHands.get("A"), [spare]);
+      assert.ok(room.getAvailableActions("A").some((item: any) => item.action === "pass" && item.enabled));
+    } finally {
+      room.clearCollectiveTimer();
+    }
+  }
+});
+
+test("online local Chi acknowledges only a committed meld and preserves the timeout on failure", () => {
+  const room = upperChariotRoom([
+    { id: "ma", color: "red", type: "ma" }, { id: "pao", color: "red", type: "pao" }, spare,
+  ]);
+  room.seatBySession.set("s", "A");
+  const messages: string[] = [];
+  const client = { sessionId: "s", send: (event: string) => messages.push(event) };
+  try {
+    room.enterOwnerLocalPhaseAfterNoResponse("D");
+    const timer = room.collectiveTimer;
+    assert.ok(timer);
+    const chi = room.getAvailableActions("A").find((entry: any) => entry.action === "chi");
+    const request = { action: "chi", candidateId: chi.candidates[0].id };
+    const consume = room.ops.consumePlanCards;
+    room.ops.consumePlanCards = () => null;
+    room.handleAction(client, request);
+    assert.equal(room.collectiveTimer, timer);
+    assert.ok(messages.includes("action_rejected"));
+    assert.ok(!messages.includes("action_received"));
+    assert.equal(room.state.publicDiscardPile.length, 1);
+    room.ops.consumePlanCards = consume;
+    room.handleAction(client, request);
+    assert.equal(messages.filter(event => event === "action_received").length, 1);
+    assert.equal(room.state.publicDiscardPile.length, 0);
+    assert.equal(room.awaitingDiscardOwnerId, "A");
+    assert.ok(room.collectiveTimer && room.collectiveTimer !== timer);
+  } finally {
+    room.clearCollectiveTimer();
+  }
+});
+
+test("online round bootstrap drops the last response and target", () => {
+  const room = upperChariotRoom([spare]);
+  room.startDeclareIntroSequence = () => {};
+  room.bootstrapRound();
+  assert.equal(room.state.targetCard.id, "");
+  assert.equal(room.state.responseCard.id, "");
+});

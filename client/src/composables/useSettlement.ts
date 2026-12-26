@@ -157,6 +157,7 @@ export function useSettlement({ state, huResult, roundResult, players, mySeatId,
       return undefined;
     }
     const head = cards[0];
+    if (kind === "chi" && cards.length === 3 && isSameSettlementFace(cards)) return "吃";
     if (kind === "peng" || kind === "Peng") {
       return "碰";
     }
@@ -199,6 +200,9 @@ export function useSettlement({ state, huResult, roundResult, players, mySeatId,
       if (cards.length === 1) {
         return "金条单张";
       }
+    }
+    if (kind === "chi" && cards.length === 3 && isSameSettlementFace(cards)) {
+      return `${cardLabel(head)}三张同牌（吃）`;
     }
     if (kind === "peng" || kind === "Peng") {
       return `${cardLabel(head)}碰`;

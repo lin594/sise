@@ -36,8 +36,7 @@ export function tryExecutePeng(
 
 interface ActionDeps {
   executePengOperation: (seatId: SeatId, pendingCard: Card, candidateId?: string) => boolean;
-  getNextPlayerId: (playerId: SeatId) => SeatId;
-  startTurn: (ownerId: SeatId, tag: string) => void;
+  enterNoResponsePath: () => void;
   enterDiscardStage: (ownerId: SeatId, tag: string) => void;
 }
 
@@ -54,8 +53,7 @@ export function executePengAction(
 ): void {
   const response = pending.card;
   if (!deps.executePengOperation(winnerId, response, candidateId)) {
-    const nextId = deps.getNextPlayerId(pending.ownerId);
-    deps.startTurn(nextId, "TURN_DRAW");
+    deps.enterNoResponsePath();
     return;
   }
   deps.enterDiscardStage(winnerId, "PENG");

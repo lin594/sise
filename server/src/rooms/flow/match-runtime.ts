@@ -1567,9 +1567,11 @@ export function buildRoundResultPlayers(
     const fishArea = [...(player?.fishArea ?? [])].map((card) => toPlainCard(card));
     const declaredKongs = Math.max(0, Math.floor(Number(player?.declaredKongs ?? 0) || 0));
     const discardCount = player?.discardPile.length ?? 0;
-    const resolvedGroups =
-      winnerId && seatId === winnerId && winnerResponseCard
-        ? (explainHu(hand, winnerResponseCard, { minimumHiddenTriplets: declaredKongs }).details ?? []).map((detail) => ({
+    // A restored draw may already be in the private hand. The solver adds it once.
+    const response = seatId === winnerId ? winnerResponseCard : null;
+    const baseHand = response ? hand.filter(card => card.id !== response.id) : hand;
+    const resolvedGroups = response
+        ? (explainHu(baseHand, response, { minimumHiddenTriplets: declaredKongs }).details ?? []).map((detail) => ({
             key: detail.key,
             cards: detail.cards,
           }))

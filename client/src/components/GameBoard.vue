@@ -654,7 +654,7 @@
           :can-act="canAct"
           :can-discard="canDiscard"
           :discard-label="discardConfirmLabel"
-          :has-discard-selection="Boolean(selectedDiscardCardId)"
+          :has-discard-selection="canConfirmDiscard"
           :discard-pending="Boolean(discardingCardId)"
           :is-current-turn="Boolean(props.isCurrentTurn)"
           :response-phase="props.responsePhase ?? ''"
@@ -948,6 +948,7 @@ const props = defineProps<{
   privateHand: Card[];
   mySeatId: string;
   canDiscard?: boolean;
+  sendDiscard: (cardId: string) => boolean;
   actions?: AvailableAction[];
   canAct?: boolean;
   isCurrentTurn?: boolean;
@@ -974,7 +975,6 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   geometryBusy: [busy: boolean];
-  discardCard: [cardId: string];
   submitAction: [request: ActionRequest];
 }>();
 
@@ -1829,7 +1829,7 @@ const isResponseCardDrawHidden = computed(
   () => Boolean(drawHiddenCardId.value) && responseCard.value?.id === drawHiddenCardId.value,
 );
 const activeChiCandidates = computed<ActionCandidate[]>(() => {
-  if (!canAct.value) {
+  if (!canAct.value || canDiscard.value) {
     return [];
   }
   const entry = (props.actions ?? []).find(
@@ -1846,7 +1846,12 @@ const chiSelectionContextKey = computed(() => {
   return `${props.state?.roomId ?? ""}|${props.state?.completedRounds ?? 0}|${targetId}`;
 });
 const chiSelectionDraftActive = computed(
-  () => chiSelectionAvailable.value || Boolean(chiSelectionContextKey.value && selectedChiCardIds.value.length > 0),
+  // Private candidates may briefly disappear as a collective response becomes
+  // local. Only keep that draft while responding, never while discarding.
+  () => !canDiscard.value && (chiSelectionAvailable.value || Boolean(
+    chiSelectionContextKey.value && selectedChiCardIds.value.length &&
+    ["collective", "local_upper", "local_draw"].includes(props.state?.responsePhase),
+  )),
 );
 const selectedChiCandidate = computed<ActionCandidate | null>(() => {
   if (chiDraftCleared.value) return null;
@@ -2311,15 +2316,19 @@ function canExplainDiscardProtection(card: Card): boolean {
   return canDiscard.value && !chiSelectionDraftActive.value && isDiscardProtectedCard(card);
 }
 
+function explainProtectedDiscard(card: Card): void {
+  selectedDiscardCardId.value = null;
+  discardProtectionMessage.value = card.type === "jiang" || card.color === "gold"
+    ? "将牌和金条不能当普通弃牌打出"
+    : `本局须保 ${selfPlayer.value?.declaredKongs ?? 0} 坎，打出这张会低于须保留的坎数`;
+}
+
 function selectDiscardCard(cardId: string): void {
   if (discardingCardId.value) return;
   const picked = props.privateHand.find((card) => card.id === cardId);
   if (!picked) return;
   if (canExplainDiscardProtection(picked)) {
-    selectedDiscardCardId.value = null;
-    discardProtectionMessage.value = picked.type === "jiang" || picked.color === "gold"
-      ? "将牌和金条不能当普通弃牌打出"
-      : `本局须保 ${selfPlayer.value?.declaredKongs ?? 0} 坎，打出这张会低于须保留的坎数`;
+    explainProtectedDiscard(picked);
     return;
   }
   if (!canPreselectDiscardCard(picked)) return;
@@ -2359,7 +2368,7 @@ function ensureHandCardSelected(cardId: string): void {
 }
 
 function clearChiSelection(event?: KeyboardEvent): void {
-  if (!chiSelectionAvailable.value || props.deferredChiPending || (!selectedChiCandidate.value && !selectedChiCardIds.value.length)) return;
+  if (props.deferredChiPending || (!selectedChiCandidate.value && !selectedChiCardIds.value.length)) return;
   chiDraftCleared.value = true;
   event?.preventDefault();
   blockChiAutoSelectionForCurrentTarget();
@@ -2665,6 +2674,7 @@ function confirmDiscard(): void {
   }
   const cardElement = Array.from(selfHandRef.value?.querySelectorAll<HTMLElement>("[data-card-id]") ?? [])
     .find((element) => element.dataset.cardId === cardId);
+  if (!props.sendDiscard(cardId)) return;
   if (localDiscardAckTimer) {
     clearTimeout(localDiscardAckTimer);
     localDiscardAckTimer = null;
@@ -2682,7 +2692,6 @@ function confirmDiscard(): void {
     locallyAnimatedDiscardCardId.value = null;
   }
   discardingCardId.value = cardId;
-  emit("discardCard", cardId);
   if (discardPendingTimer) {
     clearTimeout(discardPendingTimer);
   }
@@ -2692,6 +2701,12 @@ function confirmDiscard(): void {
     }
     discardPendingTimer = null;
   }, 2500);
+}
+
+function resetChiDraft(): void {
+  selectedChiCardIds.value = [];
+  chiDraftCleared.value = false;
+  chiValidationMessage.value = "";
 }
 
 function onSubmitAction(request: ActionRequest): void {
@@ -2712,6 +2727,7 @@ function onSubmitAction(request: ActionRequest): void {
   }
   const isPriorityPass = request === "pass" && props.responsePhase === "collective";
   const isChi = typeof request === "object" && request.action === "chi";
+  if (!isChi) resetChiDraft();
   if (!isChi && !isPriorityPass) {
     confirmedChi.value = null;
   }
@@ -3285,6 +3301,21 @@ watch(
 watch(selfIdentityRef, observeSelfNameFit);
 watch(() => props.decisionKey, () => closeListeningDetails());
 watch([() => props.decisionKey, canDiscard], () => { discardProtectionMessage.value = ""; });
+watch([canDiscard, () => props.legalDiscardCardIds], ([discarding, legalIds]) => {
+  if (!discarding) return;
+  const selected = selectedDiscardCardId.value;
+  if (selected && legalIds && !legalIds.includes(selected)) {
+    const card = props.privateHand.find(item => item.id === selected);
+    if (card) explainProtectedDiscard(card);
+  }
+});
+watch(canDiscard, discarding => {
+  if (discarding) resetChiDraft();
+});
+watch(() => props.state?.phase, phase => {
+  // Background tabs may miss DECLARING while requestAnimationFrame is paused.
+  if (phase === "playing" || phase === "ended") clearDealAnimationRuntime(true);
+});
 watch(listeningDetailWaits, (waits) => {
   if (!waits.length) closeListeningDetails();
 });
@@ -3419,10 +3450,8 @@ watch(
       return;
     }
     activeChiSelectionContextKey = contextKey;
-    chiDraftCleared.value = false;
     chiAutoSelectionBlockedKey.value = "";
-    selectedChiCardIds.value = [];
-    chiValidationMessage.value = "";
+    resetChiDraft();
   },
   { immediate: true },
 );

@@ -1135,6 +1135,42 @@ t("round_result: winner response triplet from two hand cards scores as peng not 
   assert.equal(loser!.totalScore, -4);
 });
 
+t("round_result: an already delivered response has the same groups and score as a central draw", () => {
+  const state = new GameState();
+  const seats = ["A", "B", "C", "D"];
+  for (const seat of seats) {
+    const player = new PlayerState();
+    player.clientId = seat;
+    state.players.set(seat, player);
+  }
+  const response = c("third", "red", "ma");
+  const hand = [c("first", "red", "ma"), c("second", "red", "ma")];
+  const hands = new Map([["A", hand]]);
+  const ops = createRoomStateOps(state, hands, () => null);
+  const settle = () => buildRoundResultPlayers(seats, state.players, hands,
+    card => ops.toPlainCard(card), "A", [], response)[0]!;
+  const central = settle();
+  hand.unshift({ ...response });
+  const delivered = settle();
+  assert.equal(delivered.winningGroups[0]?.key, "Peng");
+  assert.deepEqual(delivered.winningGroups, central.winningGroups);
+  assert.deepEqual(delivered.resolvedHandGroups, []);
+  assert.deepEqual(delivered.scoreBreakdown, central.scoreBreakdown);
+  assert.equal(hand.length, 3);
+});
+
+t("public state: eating two exact copies keeps the explicit chi score distinct from peng", () => {
+  const state = new GameState();
+  const player = new PlayerState();
+  state.players.set("A", player);
+  const ops = createRoomStateOps(state, new Map([["A", []]]), () => null);
+  const cards = ["a", "b", "c"].map(id => c(id, "red", "ju"));
+  ops.pushExposedGroup("A", cards, true, "chi");
+  assert.equal(calculateVisibleGroupScore(player), 0);
+  player.exposedGroupKinds[0] = "peng";
+  assert.equal(calculateVisibleGroupScore(player), 1);
+});
+
 t("public state: visible group base score is derived by the server", () => {
   const state = new GameState();
   const player = new PlayerState();

@@ -294,3 +294,58 @@ test("the scrollable chi choices leave all response buttons on one 44px touch ro
     }
   }
 });
+
+for (const action of ["kai", "peng"] as const) {
+  test(`choosing ${action} over a chi draft releases every remaining card for discard`, async ({ page }, info) => {
+    await page.setViewportSize(action === "kai" ? { width: 375, height: 667 } : { width: 568, height: 320 });
+    await page.addInitScript(() => localStorage.setItem("sise_context_hints_v1", '{"enabled":false}'));
+    await enterPractice(page);
+    await setupChiScenario(page, `chi_before_${action}`);
+    const jmp = page.getByTestId("chi-choices").locator('[data-kind="jmp"]');
+    // Declaring the triplet leaves only JMP for kai. With peng the same
+    // two matching cards can also be eaten, so explicitly choose JMP.
+    if (action === "peng") await jmp.tap();
+    await expect(jmp).toHaveAttribute("aria-pressed", "true");
+    const horses = page.locator('[data-testid^="hand-card-claim-ma"][aria-pressed="true"]');
+    await expect(horses).toHaveCount(1);
+    const cannon = page.getByTestId("hand-card-claim-pao");
+    await expect(cannon).toHaveAttribute("aria-pressed", "true");
+    await page.getByTestId(`action-${action}`).tap();
+
+    const discard = page.getByTestId("discard-confirm");
+    await expect(discard).toHaveText("先选牌");
+    await expect(discard).toBeDisabled();
+    await expect(horses).toHaveCount(0);
+    await expect(cannon).toHaveAttribute("aria-pressed", "false");
+    const remaining = page.locator('[data-testid^="hand-card-claim-"]');
+    await expect(remaining).toHaveCount(11);
+    await expect(remaining.and(page.locator(":disabled"))).toHaveCount(0);
+    await expect.poll(() => page.evaluate(() => {
+      const bridge = (window as any).__siseLocalTest;
+      const state = bridge.getRoomState();
+      return [state.responseCard?.id || null, state.targetCard?.id || null, bridge.getDecisionTimer().legalDiscardCardIds.length];
+    })).toEqual([null, null, 11]);
+
+    await cannon.tap();
+    await expect(discard).toBeEnabled();
+    await expect(discard).toBeInViewport({ ratio: 1 });
+    await page.screenshot({ path: info.outputPath(`discard-after-${action}.png`), mask: [page.locator(".seat-name")] });
+    await discard.tap();
+    await expect(cannon).toHaveCount(0);
+  });
+}
+
+test("a preselected kan is cleared when the server supplies the legal discard list", async ({ page }) => {
+  await enterPractice(page);
+  await setupChiScenario(page, "protected_kan_wait");
+  const kan = page.getByTestId("hand-card-protected-kan-0");
+  await kan.click();
+  await expect(kan).toHaveAttribute("aria-pressed", "true");
+  await setupChiScenario(page, "protected_kan_discard");
+  const discard = page.getByTestId("discard-confirm");
+  await expect(discard).toBeDisabled();
+  await expect(kan).toHaveAttribute("aria-pressed", "false");
+  await expect(page.getByTestId("discard-protection-status")).toContainText("本局须保 1 坎");
+  await page.getByTestId("hand-card-legal-discard").press("Enter");
+  await expect(discard).toBeEnabled();
+});

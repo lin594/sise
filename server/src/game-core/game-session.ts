@@ -20,6 +20,7 @@ import {
   type EnterDiscardStageDeps,
 } from "../rooms/flow/playing-flow.js";
 import { executeResponseWinner } from "../rooms/flow/response-winner.js";
+import { countHiddenKans } from "../rules/declared-kans.js";
 import type { ActionType, Card } from "../rules/types.js";
 import {
   createDefaultRuleSetRegistry,
@@ -213,6 +214,35 @@ export class GameSession {
 
   getAvailableActions(input: Parameters<typeof getAvailableActionsFlow>[0]) {
     return getAvailableActionsFlow({ ...input, ruleSet: this.rules });
+  }
+
+  canWinWithoutDiscard(hand: Card[], declaredKongs: number): boolean {
+    return (!this.rules.enforceDeclaredKans || countHiddenKans(hand) >= declaredKongs)
+      && this.rules.explainHand(hand).valid;
+  }
+
+  /** Check both the advertised choice and its eventual execution against the same post-meld hand. */
+  canCompleteMeld(
+    hand: Card[],
+    response: Card,
+    pool: Card[],
+    declaredKongs: number,
+    action: "kai" | "peng" | "chi",
+    candidateId?: string,
+  ): boolean {
+    const candidates = action === "kai"
+      ? this.rules.buildKaiCandidates(hand, response, pool)
+      : action === "peng"
+        ? this.rules.buildPengCandidates(hand, response)
+        : this.rules.buildChiCandidates(hand, response, pool);
+    const picked = candidates.find((candidate) => candidate.id === candidateId);
+    if (!picked) return false;
+    const consumed = new Set(picked.cardIds);
+    const next = hand.filter((card) => !consumed.has(card.id));
+    const quota = Math.max(0, declaredKongs - (action === "kai" ? 1 : 0));
+    if (countHiddenKans(next) < quota) return false;
+    return next.some((card) => this.rules.canDiscard(next, card.id, quota))
+      || this.canWinWithoutDiscard(next, quota);
   }
 
   decideAction(input: Parameters<typeof decideActionDispatch>[0]) {

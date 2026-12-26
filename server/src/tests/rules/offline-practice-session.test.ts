@@ -498,3 +498,84 @@ for (const item of [
     assert.notEqual(winner, "seat_0");
   });
 }
+
+function stageUpperChariot(copies: number): OfflinePracticeSession {
+  const session = new OfflinePracticeSession("牌友", createSeededRandom(9));
+  const core = session.gameSession.state;
+  const target: Card = { id: "upper", color: "red", type: "ju", source: "upper" };
+  core.playerHands.set("seat_0", [
+    ...Array.from({ length: copies }, (_, index) => ({ ...target, id: `ju-${index}` })),
+    { id: "ma", color: "red", type: "ma" }, { id: "pao", color: "red", type: "pao" },
+    { id: "spare", color: "white", type: "shi" },
+  ]);
+  session.state.phase = "playing";
+  (session as any).ops.pushDiscard("seat_3", target);
+  (session as any).beginCollectiveFromDiscard("seat_3", target);
+  return session;
+}
+
+test("offline Kai and Peng with a deferred Chi clear both targets and accept the next discard", () => {
+  for (const action of ["kai", "peng"] as const) {
+    const session = stageUpperChariot(action === "kai" ? 3 : 2);
+    const before = session.view();
+    assert.equal(before.targetCard?.id, "upper");
+    assert.ok(before.availableActions.some(entry => entry.action === "chi" && entry.deferred &&
+      entry.candidates?.some(candidate => candidate.kind === "jmp")));
+    const candidateId = before.availableActions.find(entry => entry.action === action)?.candidates?.[0]?.id;
+    assert.ok(candidateId);
+    assert.equal(session.submitAction({ action, candidateId }), true);
+    assert.equal(session.advanceAutomation(), true);
+    const after = session.view();
+    assert.equal(after.targetCard, null);
+    assert.equal(after.responseCard, null);
+    assert.equal(after.publicDiscardPile.length, 0);
+    assert.deepEqual(after.decisionTimer.legalDiscardCardIds, ["ma", "pao", "spare"]);
+    assert.equal(session.discard("ma"), true);
+    assert.equal(session.view().targetCard?.id, "ma");
+  }
+});
+
+test("offline failed claims leave the original river intact and local Chi failure does not acknowledge a move", () => {
+  const session = stageUpperChariot(3);
+  const core = session.gameSession.state;
+  core.pendingResponse!.collectives.set("seat_0", { action: "kai", candidateId: "stale" });
+  assert.equal(session.advanceAutomation(), true);
+  const before = session.view();
+  assert.equal(before.responsePhase, "local_upper");
+  assert.equal(before.publicDiscardPile[0]?.id, "upper");
+  const candidateId = before.availableActions.find(entry => entry.action === "chi")?.candidates?.[0]?.id;
+  assert.ok(candidateId);
+  (session as any).ops.consumePlanCards = () => null;
+  assert.equal(session.submitAction({ action: "chi", candidateId }), false);
+  assert.equal(session.view().stateRevision, before.stateRevision);
+  assert.deepEqual(session.view().privateHand, before.privateHand);
+  assert.equal(session.isHumanDecisionPending(), true);
+  assert.equal(session.submitAction({ action: "pass" }), true);
+});
+
+test("offline automation recovers from a failed Chi and an invalid discard choice", () => {
+  const session = stageUpperChariot(3);
+  const core = session.gameSession.state;
+  core.pendingResponse!.ownerId = "seat_1";
+  session.state.responsePhase = "local_upper";
+  core.deck = Array.from({ length: 10 }, (_, i) => ({ id: `deck${i}`, color: "green", type: "ma" }));
+  session.gameSession.chooseBotAction = () => ({ action: "chi", candidateId: "expired" });
+  assert.equal(session.advanceAutomation(), true);
+  assert.equal(session.view().responsePhase, "collective");
+  assert.equal(session.view().responseCard?.source, "draw");
+  assert.equal(core.deck.length, 9);
+  core.awaitingDiscardOwnerId = "seat_1";
+  core.playerHands.set("seat_1", [{ id: "legal", color: "green", type: "ju" }]);
+  session.gameSession.chooseBotDiscard = () => ({ id: "missing", color: "green", type: "ju" });
+  assert.equal(session.advanceAutomation(), true);
+  assert.equal(session.view().responseCard?.id, "legal");
+  assert.equal(session.view().phase, "playing");
+});
+
+test("offline round bootstrap drops the last response and target", () => {
+  const session = stageUpperChariot(3);
+  session.state.phase = "ended";
+  session.startRound();
+  assert.equal(session.view().targetCard, null);
+  assert.equal(session.view().responseCard, null);
+});

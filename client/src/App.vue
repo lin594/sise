@@ -296,7 +296,7 @@
         :viewport-transformed="isRotatedPhonePortrait || hasViewportHinge"
         :viewport-transform-key="`${viewportWidth}x${viewportHeight}:${viewportLeft},${viewportTop}:${isRotatedPhonePortrait ? 'rotated' : 'native'}`"
         :quick-phrase="quickPhrase"
-        @discard-card="sendDiscardCard"
+        :send-discard="sendDiscardCard"
         @submit-action="onPanelSubmit"
       >
         <template #guidance="decision">
@@ -1837,7 +1837,7 @@ function onPanelSubmit(request: ActionRequest) {
       roundKey: getRoundKey(state.value?.roomId, state.value?.completedRounds, state.value?.phase),
       targetCardId,
       targetSource,
-      responseOwnerId: String(state.value?.pollOriginPlayerId ?? state.value?.currentPlayerId ?? ""),
+      responseOwnerId: String(state.value?.pollOriginPlayerId || state.value?.currentPlayerId || ""),
       collectiveDecisionKey: decisionTimer.value.decisionKey,
     };
     if (action === "chi") {
@@ -1941,7 +1941,8 @@ function submitDeferredGrabIfReady() {
   const phase = String(state.value?.responsePhase ?? "");
   const card = state.value?.responseCard;
   const decisionKey = decisionTimer.value.decisionKey;
-  if (getRoundKey(state.value?.roomId, state.value?.completedRounds, state.value?.phase) !== intent.roundKey ||
+  if ((actionFeedback.value?.status === "rejected" && actionFeedback.value.decisionKey === intent.collectiveDecisionKey) ||
+      getRoundKey(state.value?.roomId, state.value?.completedRounds, state.value?.phase) !== intent.roundKey ||
       card?.id !== intent.targetCardId ||
       /(?:^|\s)(?:HU|KAI|PENG|CHI)(?:\s|$)/.test(String(state.value?.lastAction ?? "")) ||
       phase === "collective" && (card?.source !== intent.targetSource ||
@@ -2005,7 +2006,7 @@ watch(
 
 watch(
   () => `${connectionState.value}|${actionFeedback.value?.decisionKey ?? ""}|${actionFeedback.value?.status ?? ""}`,
-  () => submitDeferredChiIfReady(),
+  () => { submitDeferredGrabIfReady(); submitDeferredChiIfReady(); },
 );
 
 watch(
