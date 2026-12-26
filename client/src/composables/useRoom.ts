@@ -54,6 +54,7 @@ const QUICK_PHRASE_MUTE_KEY = "sise_quick_phrase_muted";
 const QUICK_PHRASE_PRIMER_URL =
   "data:audio/wav;base64,UklGRiUAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQEAAACA";
 const QUICK_PHRASES_BY_ID = new Map(quickPhrases.map((phrase) => [phrase.id, phrase]));
+const MATCH_REPLAY_CLOSED = 4111;
 
 const TERMINAL_ROOM_CLOSE_MESSAGES: Readonly<Record<number, string>> = {
   4100: "原座位已经失效，或牌局已不再接受加入。系统已停止自动恢复。",
@@ -94,6 +95,7 @@ type ConnectOptions = {
   reconnecting?: boolean;
   preserveState?: boolean;
   matchmaking?: boolean;
+  freshMatch?: true;
   exposeRoomIdInUrl?: boolean;
 };
 
@@ -258,6 +260,7 @@ function normalizePlayer(raw: any): PlayerState {
     declaredReady: Boolean(raw?.declaredReady),
     lobbyReady: Boolean(raw?.lobbyReady),
     occupancyId: typeof raw?.occupancyId === "string" ? raw.occupancyId : undefined,
+    settlementAccepted: Boolean(raw?.settlementAccepted),
     isBot: Boolean(raw?.isBot),
     isAutoPlay: Boolean(raw?.isAutoPlay),
     isConfiguredBot: Boolean(raw?.isConfiguredBot),
@@ -315,6 +318,7 @@ function normalizeSnapshot(next: unknown): RoomStateSnapshot {
     completedRounds: Math.max(0, Number(rawState?.completedRounds ?? 0)),
     phase: String(rawState?.phase ?? ""),
     matchStartsAt: Math.max(0, Number(rawState?.matchStartsAt ?? 0)),
+    matchReplayEndsAt: Math.max(0, Number(rawState?.matchReplayEndsAt ?? 0)),
     hostPlayerId: String(rawState?.hostPlayerId ?? ""),
     dealerId: String(rawState?.dealerId ?? ""),
     dealerPickerId: String(rawState?.dealerPickerId ?? ""),
@@ -1427,6 +1431,21 @@ export function useRoom(playerName = "Player") {
     window.history.replaceState(window.history.state, "", url.toString());
   }
 
+  function detachMatchSettlement() {
+    const current = state.value;
+    if (current?.roomMode !== "match" || current.phase !== "ended") {
+      returnToModeLobbyFromRoom("同桌续局已开始，可以重新配桌。");
+      return;
+    }
+    stopTerminalRecovery("");
+    connectionState.value = "idle";
+    clearStored(ROOM_KEY);
+    clearStored(LEGACY_TOKEN_KEY);
+    clearStored(tokenKey(activeRoomId.value));
+    playerToken.value = "";
+    state.value = { ...current, matchReplayEndsAt: 0 };
+  }
+
   function buildStateSyncFingerprint(snapshot: RoomStateSnapshot | null): string {
     if (!snapshot) {
       return "";
@@ -1450,6 +1469,7 @@ export function useRoom(playerName = "Player") {
             player.declaredReady ? 1 : 0,
             player.lobbyReady ? 1 : 0,
             player.occupancyId,
+            player.settlementAccepted ? 1 : 0,
             player.isBot ? 1 : 0,
             player.isAutoPlay ? 1 : 0,
             player.isConfiguredBot ? 1 : 0,
@@ -1472,6 +1492,7 @@ export function useRoom(playerName = "Player") {
       String(snapshot.completedRounds),
       snapshot.phase,
       String(snapshot.matchStartsAt),
+      String(snapshot.matchReplayEndsAt ?? 0),
       snapshot.responsePhase,
       snapshot.hostPlayerId,
       snapshot.dealerId,
@@ -1829,6 +1850,7 @@ export function useRoom(playerName = "Player") {
             reconnecting: Boolean(options?.reconnecting),
             preserveState: Boolean(options?.preserveState),
             matchmaking: Boolean(options?.matchmaking),
+            freshMatch: options?.freshMatch,
             exposeRoomIdInUrl: Boolean(options?.exposeRoomIdInUrl),
           };
     const forceNew = Boolean(resolvedOptions.forceNew || query.get("new") === "1");
@@ -1909,6 +1931,8 @@ export function useRoom(playerName = "Player") {
               analyticsVisitId: productVisitId(),
               roomMode: "match",
               matchOpen: true,
+              // Omitting this filter lets ordinary arrivals fill replay seats.
+              ...(resolvedOptions.freshMatch ? { freshMatch: true } : {}),
             })
           : await client.joinById(initialRoomId, {
               name: desiredName,
@@ -2181,6 +2205,9 @@ export function useRoom(playerName = "Player") {
         }
         returnToModeLobbyFromRoom(payload?.reason || TERMINAL_ROOM_CLOSE_MESSAGES[4110]);
       });
+      joined.onMessage("match_settlement_closed", () => {
+        if (isCurrentJoinedRoom()) detachMatchSettlement();
+      });
       joined.onMessage("declare_rejected", (payload: { reason?: string }) => {
         if (!isCurrentJoinedRoom()) {
           return;
@@ -2190,6 +2217,10 @@ export function useRoom(playerName = "Player") {
       });
       joined.onLeave((code) => {
         if (!isActiveConnection() || room.value !== joined) {
+          return;
+        }
+        if (code === MATCH_REPLAY_CLOSED) {
+          detachMatchSettlement();
           return;
         }
         if (code === 4110) {
@@ -2462,6 +2493,10 @@ export function useRoom(playerName = "Player") {
     return safeRoomSend("return_lobby");
   }
 
+  function acceptSettlement(roundNumber: number): boolean {
+    return safeRoomSend("accept_settlement", { roundNumber });
+  }
+
   function dissolveRoom() {
     joinError.value = "";
     safeRoomSend("dissolve_room");
@@ -2661,6 +2696,7 @@ export function useRoom(playerName = "Player") {
     debugAdvanceOfflinePracticeAsBot,
     startGame,
     nextRound,
+    acceptSettlement,
     returnLobby,
     dissolveRoom,
     setScoringMode,
