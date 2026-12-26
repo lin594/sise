@@ -1,0 +1,105 @@
+{
+  "ok": true,
+  "project": "sise-recovery-test-add9ba7ab4fd",
+  "candidate": "sha256:47d76501cefb2bd29540b1d1f64af2a58d218dbb876b64dfc46c55efec9fc326",
+  "baseline": "sha256:0cdd6e7afe18eb1a56fcf1bba48d45b5c0d5c1d1bc5479d0de597f7b3933a717",
+  "cases": [
+    {
+      "label": "candidate SIGTERM and restart",
+      "phase": "declaring",
+      "images": [
+        "sha256:47d76501cefb2bd29540b1d1f64af2a58d218dbb876b64dfc46c55efec9fc326",
+        "sha256:47d76501cefb2bd29540b1d1f64af2a58d218dbb876b64dfc46c55efec9fc326"
+      ],
+      "roomPreserved": true,
+      "seatPreserved": true,
+      "credentialPreserved": true,
+      "privateHandCount": 20,
+      "privateHandHash": "2727f446081085f805ee0793c76ec69869f10418b72e5c041790cd42e829b51a",
+      "recoveredDecisionAdvanced": true,
+      "snapshotSchema": 2,
+      "stops": [
+        {
+          "exitCode": 0,
+          "gracefulSnapshotFlushed": true
+        }
+      ]
+    },
+    {
+      "label": "baseline upgrade and rollback",
+      "phase": "declaring",
+      "images": [
+        "sha256:0cdd6e7afe18eb1a56fcf1bba48d45b5c0d5c1d1bc5479d0de597f7b3933a717",
+        "sha256:47d76501cefb2bd29540b1d1f64af2a58d218dbb876b64dfc46c55efec9fc326",
+        "sha256:0cdd6e7afe18eb1a56fcf1bba48d45b5c0d5c1d1bc5479d0de597f7b3933a717"
+      ],
+      "roomPreserved": true,
+      "seatPreserved": true,
+      "credentialPreserved": true,
+      "privateHandCount": 20,
+      "privateHandHash": "9cb7d1f13537ac1ba77bd10139d318f7460161460decac71590702435cfb1b96",
+      "recoveredDecisionAdvanced": true,
+      "snapshotSchema": 2,
+      "stops": [
+        {
+          "exitCode": 0,
+          "gracefulSnapshotFlushed": true
+        },
+        {
+          "exitCode": 0,
+          "gracefulSnapshotFlushed": true
+        }
+      ]
+    },
+    {
+      "label": "candidate SIGTERM and restart",
+      "phase": "playing",
+      "images": [
+        "sha256:47d76501cefb2bd29540b1d1f64af2a58d218dbb876b64dfc46c55efec9fc326",
+        "sha256:47d76501cefb2bd29540b1d1f64af2a58d218dbb876b64dfc46c55efec9fc326"
+      ],
+      "roomPreserved": true,
+      "seatPreserved": true,
+      "credentialPreserved": true,
+      "privateHandCount": 21,
+      "privateHandHash": "dc37eeed3c8a3505025fa47ad647a29ea68eb1f80784a4b72775815d1b2e4687",
+      "recoveredDecisionAdvanced": true,
+      "snapshotSchema": 2,
+      "stops": [
+        {
+          "exitCode": 0,
+          "gracefulSnapshotFlushed": true
+        }
+      ]
+    },
+    {
+      "label": "baseline upgrade and rollback",
+      "phase": "playing",
+      "images": [
+        "sha256:0cdd6e7afe18eb1a56fcf1bba48d45b5c0d5c1d1bc5479d0de597f7b3933a717",
+        "sha256:47d76501cefb2bd29540b1d1f64af2a58d218dbb876b64dfc46c55efec9fc326",
+        "sha256:0cdd6e7afe18eb1a56fcf1bba48d45b5c0d5c1d1bc5479d0de597f7b3933a717"
+      ],
+      "roomPreserved": true,
+      "seatPreserved": true,
+      "credentialPreserved": true,
+      "privateHandCount": 19,
+      "privateHandHash": "5316c7faf0179a6eee7b10a007e4bf6dca84b886b03aa00c9f2f528fe922a6d6",
+      "recoveredDecisionAdvanced": true,
+      "snapshotSchema": 2,
+      "stops": [
+        {
+          "exitCode": 0,
+          "gracefulSnapshotFlushed": true
+        },
+        {
+          "exitCode": 0,
+          "gracefulSnapshotFlushed": true
+        }
+      ]
+    }
+  ],
+  "serverSourceTree": "baa0c8bc9cd77b932f76fc2cd62074149fe1f8ac",
+  "redisImage": "sha256:9210b8dc25f122eb00e5572dcc7147c8e11fb1a08308b088e06c9d5dd2aa49d6",
+  "baselineRevision": "a1cb1d58420b2ab715f10d700b54ad0f4d1c9a33"
+}
