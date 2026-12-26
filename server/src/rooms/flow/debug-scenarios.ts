@@ -327,6 +327,7 @@ export function applyDebugScenario(context: DebugScenarioContext, seatId: string
       if (id !== seatId) context.playerHands.set(id, [{ id: `idle-${id}`, color: "green", type: "shi" }]);
     }
     add("hu-ju-1", "red", "ju"); add("hu-ju-2", "red", "ju");
+    add("hu-ma", "red", "ma"); add("hu-pao", "red", "pao");
     add("hu-pair-1", "white", "shi"); add("hu-pair-2", "white", "shi");
     const target: Card = { id: "hu-target", color: "red", type: "ju" };
     context.setPendingResponse(createPendingResponse(origin, target, "upper"));

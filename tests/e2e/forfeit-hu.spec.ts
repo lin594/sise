@@ -38,6 +38,7 @@ for (const [width, height] of [[375, 667], [568, 320]]) {
     await expect(back).toBeFocused();
     await page.touchscreen.tap(10, 10);
     await expect(hu).toBeFocused();
+    await expect(page.getByTestId("chi-choices").locator('[data-kind="jmp"]')).toHaveAttribute("aria-pressed", "true");
     await page.getByTestId("action-chi").tap();
     await back.tap();
     await expect(hu).toBeFocused();
