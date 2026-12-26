@@ -456,6 +456,13 @@ function actionCardLabel(action: string, snapshot?: RoomStateSnapshot): string {
     return "";
   }
   const { actionKey } = parseActionDescriptor(action);
+  // A completed meld has already cleared both response targets. Only the
+  // incoming public card of this exact event belongs in the history entry.
+  const latest = snapshot.tableTransitions?.at(-1);
+  if (latest?.kind === "meld" && latest.action === action) {
+    const incoming = latest.moves.find(move => move.from.zone === "center" || move.from.zone === "flow");
+    if (incoming) return getCardAccessibleText(incoming.card);
+  }
   const card = ["DEALER", "DEALER_PICK", "DEALER_CARD"].includes(actionKey)
     ? snapshot.dealerCard
     : [
