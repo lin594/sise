@@ -6592,11 +6592,22 @@ watch(() => [props.tableLayout, props.tableCardMode, props.ownCardMode, flights.
 .board .self-hand-panel { --hand-tools-width: 104px; }
 .board .self-hand-panel.has-toolbar { grid-template-rows: minmax(0, 1fr); }
 .board .has-toolbar .hand-viewport { width: calc(100% - var(--hand-tools-width)); margin-inline: calc(var(--hand-tools-width) / 2); }
-.board .has-toolbar .hand { padding-bottom: 16px; }
+.board .has-toolbar .hand-viewport .cards.hand { padding-block: 6px 16px; scrollbar-width: none; }
 .board .hand-toolbar { position: absolute; inset: 0; pointer-events: none; }
 .board .hand-scroll-tools { position: relative; width: 100%; height: 100%; justify-content: space-between; }
 .board .hand-scroll-tools button { pointer-events: auto; width: 48px; min-width: 48px; height: 44px; min-height: 44px; padding: 0; font-size: 13px; }
-.board .hand-visible-range { position: absolute; bottom: 1px; left: 50%; transform: translateX(-50%); font-size: 13px; }
+.board .hand-visible-range {
+  position: absolute;
+  bottom: 0;
+  left: 50%;
+  transform: translateX(-50%);
+  box-sizing: border-box;
+  height: 16px;
+  border: 0;
+  font-size: 13px;
+  line-height: 16px;
+  white-space: nowrap;
+}
 /* SE: preserve complete card rows inside the table's finite height. */
 @media (max-height: 340px), (max-width: 340px) {
   .board[data-table-layout="classic"] .table,
@@ -6608,8 +6619,6 @@ watch(() => [props.tableLayout, props.tableCardMode, props.ownCardMode, flights.
   .board[data-table-layout="classic"] :is(.flow-bottom-left, .flow-bottom-right) .discard-strip { padding-block: 0; }
   .board[data-table-layout="classic"] .self-groups-card { padding-block: 0; }
   .board[data-table-layout="classic"].hand-overflow:not(.dealer-ceremony-active) { grid-template-rows: minmax(0, 1fr) minmax(44px, auto) 76px; }
-  .board[data-table-layout="classic"] .has-toolbar .hand { padding-top: 6px; padding-bottom: 16px; }
-  .board[data-table-layout="classic"] .hand-visible-range { height: 16px; }
 }
 /* Use App's settled effective viewport so portrait rotation has identical geometry. */
 .board[data-table-layout="classic"].small-table-viewport .table {
