@@ -305,6 +305,7 @@
         :viewport-transformed="isRotatedPhonePortrait || hasViewportHinge"
         :viewport-transform-key="`${viewportWidth}x${viewportHeight}:${viewportLeft},${viewportTop}:${isRotatedPhonePortrait ? 'rotated' : 'native'}`"
         :quick-phrase="quickPhrase"
+        :show-listening="displayPreferences.showListening"
         :group-hand="groupHand"
         :double-click-discard="displayPreferences.seniorMode ? displayPreferences.seniorDoubleClickDiscard : displayPreferences.doubleClickDiscard"
         :send-discard="sendDiscardCard"

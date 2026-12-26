@@ -297,6 +297,12 @@
         </div>
         </div>
         <div v-if="settingsPage === 'assist'">
+        <button class="setting-switch" type="button" role="switch" data-testid="show-listening"
+          :aria-checked="props.modelValue.showListening"
+          @click="emit('update:modelValue', { ...props.modelValue, showListening: !props.modelValue.showListening })">
+          <span><strong>听牌提示</strong><small>显示听牌标记和可见余量，点提示可查看所有等待牌</small></span>
+          <span class="switch-state" :class="{ active: props.modelValue.showListening }">{{ props.modelValue.showListening ? '开启' : '关闭' }}</span>
+        </button>
         <button class="setting-switch" type="button" role="switch" data-testid="double-click-discard"
           :aria-checked="props.modelValue[quickDiscardKey]"
           @click="emit('update:modelValue', { ...props.modelValue, [quickDiscardKey]: !props.modelValue[quickDiscardKey] })">
