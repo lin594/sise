@@ -54,7 +54,7 @@ const emit = defineEmits<{
 }>();
 
 const visible = computed(() => props.state !== "idle" && (props.state !== "connected" || props.showConnected));
-const canRetry = computed(() => props.state === "retry_wait" || props.state === "failed");
+const canRetry = computed(() => props.state === "offline" || props.state === "retry_wait" || props.state === "failed");
 const tone = computed(() => {
   if (props.state === "connected" || props.state === "restored") return "good";
   if (props.state === "offline" || props.state === "closed" || props.state === "failed") return "danger";
@@ -84,7 +84,7 @@ const detail = computed(() => {
   if (props.state === "closed") return props.message || "请返回玩法选择重新开始";
   if (props.state === "restored") return "离线期间系统可能代你操作，可查看记录";
   if (props.state === "offline") return "联网后自动恢复";
-  if (props.state === "retry_wait") return "系统会继续重试";
+  if (props.state === "retry_wait" || props.state === "reconnecting") return "正在自动恢复";
   return "";
 });
 </script>
@@ -92,7 +92,7 @@ const detail = computed(() => {
 <style scoped>
 .connection-status {
   min-width: 0;
-  max-width: min(24rem, 44vw);
+  max-width: min(24rem, calc(44 * var(--effective-vw, 1vw)));
   min-height: 2rem;
   margin-inline: auto;
   padding: 0.25rem 0.5rem;
@@ -177,14 +177,16 @@ button:focus-visible {
   outline-offset: 2px;
 }
 
-@media (max-height: 420px) {
+@media (max-height: 420px), (max-width: 420px) {
   .connection-status {
     min-height: 1.8rem;
-    padding-block: 0.16rem;
+    padding: 0 3px;
+    gap: 4px;
   }
 
-  .status-copy small {
-    display: none;
-  }
+  .status-dot { display: none; }
+  .status-copy small { font-size: 13px; }
+  .connection-status.good small { display: none; }
+  .connection-status button { padding-inline: 4px; }
 }
 </style>

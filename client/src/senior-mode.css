@@ -84,17 +84,48 @@ html[data-skin] .layout.senior-mode .board[data-table-layout] .hand-scroll-tools
   padding: 0;
   font-size: 16px;
 }
+/* The range owns the bottom 16px. Reserve it even on the 320px felt,
+   where the ordinary hand rule leaves only 4px below the cards. */
+html[data-skin] .layout.senior-mode .board[data-table-layout] .self-hand-panel.has-toolbar {
+  padding-block: 0;
+}
+html[data-skin] .layout.senior-mode .board[data-table-layout] .has-toolbar .hand-viewport .cards.hand {
+  padding-block: 5px 16px;
+  scrollbar-width: none;
+}
 html[data-skin] .layout.senior-mode .board[data-table-layout] .hand-visible-range {
-  right: 0;
-  left: auto;
+  left: 50%;
+  right: auto;
   bottom: 0;
-  transform: none;
+  transform: translateX(-50%);
+  box-sizing: border-box;
+  border: none;
   height: 16px;
   min-height: 0;
   padding: 0 3px;
-  font-size: 12px;
+  font-size: 14px;
+  font-weight: 700;
   line-height: 16px;
   white-space: nowrap;
+}
+html[data-skin] .layout.senior-mode .board[data-table-layout] .fixed-clock {
+  font-size: 15px;
+  line-height: 1.15;
+}
+html[data-skin] .layout.senior-mode .board[data-table-layout] .self-command-row:has(.fixed-clock.waiting) {
+  grid-template-columns: 68px minmax(100px, 25%) minmax(0, 1fr);
+}
+html[data-skin] .layout.senior-mode .board[data-table-layout] .fixed-clock.waiting { width: 66px; }
+html[data-skin] .layout.senior-mode .board[data-table-layout] .flow-card .paper-flow-caption {
+  font-size: 14px;
+  line-height: 1.12;
+}
+html[data-skin] .layout.senior-mode .board[data-table-layout] :is(
+  .context-hint, .context-hint button, .declaration-guidance, .embedded-option-label,
+  .kong-choice span, .declaration-status, .declare-error
+) {
+  font-size: 15px;
+  line-height: 1.25;
 }
 html[data-skin] .layout.senior-mode.effective-short-landscape .board[data-table-layout="mahjong"] .table {
   grid-template-rows: minmax(20px, .65fr) minmax(14px, 1fr) minmax(18px, 1fr) minmax(14px, 1fr) minmax(20px, .65fr);

@@ -33,8 +33,10 @@ for (const outcome of ['pass', 'peng', 'only-chi', 'delayed-hand', 'disconnect']
         await expect(host.getByTestId('action-peng')).toBeEnabled();
         await expect(guest.getByTestId('action-peng')).toBeEnabled();
       }
-      // Competing actions do not imply a choice: compose the eat explicitly.
+      // Clear the unique legal JMP preview before exercising manual composition.
       if (outcome !== 'only-chi') {
+        await expect(host.getByTestId('chi-choices').locator('[data-kind="jmp"]')).toHaveAttribute('aria-pressed', 'true');
+        await host.getByTestId('clear-chi-draft').click();
         await host.getByTestId('hand-card-confirm-ma').click();
         await host.getByTestId('hand-card-confirm-pao').click();
       }
@@ -128,6 +130,8 @@ test('drawn red horse offers downstream Chi/Peng/Pass together and applies Chi a
     await expect(host.getByTestId('action-guidance')).toContainText('当前可选择碰、吃或过');
     await expect(host.getByTestId('action-chi')).toHaveAttribute('aria-label', /确认即放弃本轮胡、开、碰/);
 
+    await expect(host.getByTestId('chi-choices').locator('[data-kind="jmp"]')).toHaveAttribute('aria-pressed', 'true');
+    await host.getByTestId('clear-chi-draft').click();
     await host.getByTestId('hand-card-draw-red-ju').click();
     await host.getByTestId('hand-card-draw-red-pao').click();
     await expect(host.getByTestId('hand-card-draw-red-ju')).toHaveAttribute('aria-pressed', 'true');
@@ -228,6 +232,8 @@ for (const interceptor of ['kai', 'hu'] as const) {
 
       await inject(host, `chi_collective_intercept_${interceptor}`);
       await expect(host.getByTestId('action-chi')).toBeEnabled();
+      await expect(host.getByTestId('chi-choices').locator('[data-kind="jmp"]')).toHaveAttribute('aria-pressed', 'true');
+      await host.getByTestId('clear-chi-draft').click();
       await host.getByTestId('hand-card-confirm-ma').click();
       await host.getByTestId('hand-card-confirm-pao').click();
       await host.getByTestId('action-chi').click();
@@ -270,6 +276,8 @@ test('the drawer taking a drawn card by Chi clears the downstream deferred Chi',
 
     await inject(host, 'chi_draw_upstream_confirm');
     await expect(host.getByTestId('action-chi')).toBeEnabled();
+    await expect(host.getByTestId('chi-choices').locator('[data-kind="jmp"]')).toHaveAttribute('aria-pressed', 'true');
+    await host.getByTestId('clear-chi-draft').click();
     await host.getByTestId('hand-card-draw-red-ju').click();
     await host.getByTestId('hand-card-draw-red-pao').click();
     await host.getByTestId('action-chi').click();

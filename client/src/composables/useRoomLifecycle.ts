@@ -179,7 +179,7 @@ export function useRoomLifecycle({ state, tutorial, connected, connect, startOff
       return;
     }
     if (action === "invite") await startFriendLobby();
-    if (action === "practice") await startPracticeLobby();
+    if (action === "practice") startOfflinePracticeLobby();
   }
 
   async function startPracticeLobby(tutorialTrack?: TutorialTrack) {

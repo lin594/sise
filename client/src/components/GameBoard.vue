@@ -7,6 +7,8 @@
       'crowded-action-dock': crowdedActionDock,
       'hand-overflow': handHasOverflow,
       'two-row-hand': twoRowHand,
+      'senior-hand': props.seniorMode,
+      'lift-matches': !reducedTableMotion,
       'rotated-scroll': props.viewportTransformKey?.endsWith(':rotated'),
       'dealer-ceremony-active': Boolean(dealerReveal),
       'board-declaring': state?.phase === 'declaring',
@@ -27,34 +29,52 @@
     @pointercancel.capture="endRotatedScroll"
     @click.capture="suppressScrollClick"
   >
+    <RiverHistory
+      v-if="riverHistoryOpen"
+      :rows="riverHistoryRows"
+      :is-face-matched="isFaceMatched"
+      :rotated="Boolean(props.viewportTransformKey?.endsWith(':rotated'))"
+      @close="riverHistoryOpen = false"
+    />
     <div class="table" ref="tableRef">
       <div v-if="dealerReveal?.stage === 'revealed' && dealerReveal.pickerId" class="dealer-count-token" :key="dealerReveal.id" data-testid="dealer-count-status"
         :style="[dealerCounterPosition, reducedTableMotion ? { transition: 'none' } : {}]" :data-count-step="dealerCountStep" :data-count-seat="dealerCountingSeatId" :aria-label="`${dealerCountStep}，${dealerCountingName}`">{{ dealerCountStep }}</div>
       <div id="declaration-guidance-anchor" class="declaration-guidance-anchor" :style="{ visibility: dealerReveal || flights.length || tableFlights.length ? 'hidden' : undefined }" />
       <section
-        v-if="flowTopLeftPlayer"
-        class="flow-card flow-top-left"
-        :class="{ 'flow-empty': flowCardCount(flowTopLeftPlayer.clientId) === 0 }"
-        data-flow-lane="top-left"
-        :data-flow-receiver-id="flowTopLeftPlayer.clientId"
-        :data-flow-side="flowSide(flowTopLeftPlayer.clientId)"
-        :aria-label="flowAccessibleTitle(flowTopLeftPlayer.clientId)"
+        v-for="lane in flowLanes"
+        :key="lane.position"
+        class="flow-card"
+        :class="[`flow-${lane.position}`, { 'flow-empty': !lane.cards.length }]"
+        :data-flow-lane="lane.position"
+        :data-flow-receiver-id="lane.receiverId"
+        :data-flow-side="flowSide(lane.receiverId)"
+        :aria-label="flowAccessibleTitle(lane.receiverId)"
+        @click="openRiverHistory"
       >
-        <p aria-hidden="true">{{ flowTitle(flowTopLeftPlayer.clientId) }}</p>
+        <p aria-hidden="true">{{ flowTitle(lane.receiverId) }}</p>
         <div v-if="paperTable" class="paper-flow-caption" aria-hidden="true">
-          <span class="paper-flow-origin">{{ flowSourceLabel(flowTopLeftPlayer.clientId) }}流水</span>
-          <span class="paper-flow-count">{{ flowCardCount(flowTopLeftPlayer.clientId) }}张</span>
+          <span class="paper-flow-origin">{{ flowSourceLabel(lane.receiverId) }}流水</span>
+          <span class="paper-flow-count">{{ lane.cards.length }}张</span>
         </div>
-        <div class="discard-strip" tabindex="0" :aria-label="`${flowAccessibleTitle(flowTopLeftPlayer.clientId)}，共${flowCardCount(flowTopLeftPlayer.clientId)}张，可滚动查看`">
+        <!-- These two visual summaries sit beside the scrollable, full history.
+             They must never become duplicate animation targets. -->
+        <div v-if="paperTable && lane.cards.length > 1" class="river-previews" aria-hidden="true">
+          <CardComp v-for="card in lane.cards.slice(-3, -1)" :key="card.id" :card="card"
+            mode="large" size="xs" preview :class="{ 'face-matched': isFaceMatched(card) }" />
+        </div>
+        <div class="discard-strip" role="button" tabindex="0" aria-haspopup="dialog"
+          :aria-label="`${flowAccessibleTitle(lane.receiverId)}，共${lane.cards.length}张，打开四家流水记录`"
+          @keydown.enter.stop.prevent="riverHistoryOpen = true"
+          @keydown.space.stop.prevent="riverHistoryOpen = true">
           <CardComp
-            v-for="(card, index) in visibleFlowCards(flowTopLeftPlayer.clientId)"
-            :key="`flow-top-left-${card.id}`"
+            v-for="(card, index) in lane.cards"
+            :key="card.id"
             :card="card"
             :style="movingCardStyle(card.id)"
             :mode="appliedTableCardMode"
             size="xs"
             class="discard-token"
-            :class="{ active: isActiveDiscardCard(flowTopLeftPlayer.clientId, card, index) }"
+            :class="{ active: index === lane.cards.length - 1 && isActiveDiscardCard(lane.receiverId, card), 'face-matched': isFaceMatched(card) }"
             :title="cardLabel(card)"
           />
         </div>
@@ -81,6 +101,8 @@
             <strong><span class="seat-name">{{ topPlayer.name }}</span></strong>
             <span class="seat-identity-meta">
             <PlayerStatusIcon v-bind="statusIconProps(topPlayer)" />
+            <span v-if="actionStamps.has(topPlayer.clientId)" class="seat-stamp" aria-hidden="true"
+              data-testid="seat-stamp">{{ actionStamps.get(topPlayer.clientId) }}</span>
             <span
               class="hand-count-badge"
               data-testid="opponent-hand-count"
@@ -93,7 +115,7 @@
             <span v-if="showDealerSeatMarker(topPlayer.clientId)" class="dealer-seat-lockup">
               <span class="dealer-badge" data-testid="dealer-badge">庄</span>
               <span class="dealer-card-mark" data-testid="dealer-card">
-                <CardComp v-if="dealerInfoCard" :card="dealerInfoCard" :mode="appliedTableCardMode" size="xs" />
+                <CardComp v-if="dealerInfoCard" :card="dealerInfoCard" :class="{ 'face-matched': isFaceMatched(dealerInfoCard) }" :mode="appliedTableCardMode" size="xs" />
               </span>
             </span>
           </div>
@@ -134,6 +156,7 @@
                     :mode="appliedTableCardMode"
                     size="xs"
                     class="mini-card"
+                    :class="{ 'face-matched': isFaceMatched(card) }"
                     :title="cardLabel(card)"
                   />
                 </template>
@@ -141,35 +164,6 @@
             </div>
           </div>
           <OpponentRack v-if="showOpponentRacks" :count="playerHandCount(topPlayer)" />
-        </div>
-      </section>
-
-      <section
-        v-if="flowTopRightPlayer"
-        class="flow-card flow-top-right"
-        :class="{ 'flow-empty': flowCardCount(flowTopRightPlayer.clientId) === 0 }"
-        data-flow-lane="top-right"
-        :data-flow-receiver-id="flowTopRightPlayer.clientId"
-        :data-flow-side="flowSide(flowTopRightPlayer.clientId)"
-        :aria-label="flowAccessibleTitle(flowTopRightPlayer.clientId)"
-      >
-        <p aria-hidden="true">{{ flowTitle(flowTopRightPlayer.clientId) }}</p>
-        <div v-if="paperTable" class="paper-flow-caption" aria-hidden="true">
-          <span class="paper-flow-origin">{{ flowSourceLabel(flowTopRightPlayer.clientId) }}流水</span>
-          <span class="paper-flow-count">{{ flowCardCount(flowTopRightPlayer.clientId) }}张</span>
-        </div>
-        <div class="discard-strip" tabindex="0" :aria-label="`${flowAccessibleTitle(flowTopRightPlayer.clientId)}，共${flowCardCount(flowTopRightPlayer.clientId)}张，可滚动查看`">
-          <CardComp
-            v-for="(card, index) in visibleFlowCards(flowTopRightPlayer.clientId)"
-            :key="`flow-top-right-${card.id}`"
-            :card="card"
-            :style="movingCardStyle(card.id)"
-            :mode="appliedTableCardMode"
-            size="xs"
-            class="discard-token"
-            :class="{ active: isActiveDiscardCard(flowTopRightPlayer.clientId, card, index) }"
-            :title="cardLabel(card)"
-          />
         </div>
       </section>
 
@@ -194,6 +188,8 @@
             <strong><span class="seat-name">{{ leftPlayer.name }}</span></strong>
             <span class="seat-identity-meta">
             <PlayerStatusIcon v-bind="statusIconProps(leftPlayer)" />
+            <span v-if="actionStamps.has(leftPlayer.clientId)" class="seat-stamp" aria-hidden="true"
+              data-testid="seat-stamp">{{ actionStamps.get(leftPlayer.clientId) }}</span>
             <span
               class="hand-count-badge"
               data-testid="opponent-hand-count"
@@ -206,7 +202,7 @@
             <span v-if="showDealerSeatMarker(leftPlayer.clientId)" class="dealer-seat-lockup">
               <span class="dealer-badge" data-testid="dealer-badge">庄</span>
               <span class="dealer-card-mark" data-testid="dealer-card">
-                <CardComp v-if="dealerInfoCard" :card="dealerInfoCard" :mode="appliedTableCardMode" size="xs" />
+                <CardComp v-if="dealerInfoCard" :card="dealerInfoCard" :class="{ 'face-matched': isFaceMatched(dealerInfoCard) }" :mode="appliedTableCardMode" size="xs" />
               </span>
             </span>
           </div>
@@ -242,6 +238,7 @@
                       :mode="appliedTableCardMode"
                       size="xs"
                       class="mini-card"
+                      :class="{ 'face-matched': isFaceMatched(card) }"
                       :title="cardLabel(card)"
                     />
                   </span>
@@ -354,6 +351,8 @@
             <strong><span class="seat-name">{{ rightPlayer.name }}</span></strong>
             <span class="seat-identity-meta">
             <PlayerStatusIcon v-bind="statusIconProps(rightPlayer)" />
+            <span v-if="actionStamps.has(rightPlayer.clientId)" class="seat-stamp" aria-hidden="true"
+              data-testid="seat-stamp">{{ actionStamps.get(rightPlayer.clientId) }}</span>
             <span
               class="hand-count-badge"
               data-testid="opponent-hand-count"
@@ -366,7 +365,7 @@
             <span v-if="showDealerSeatMarker(rightPlayer.clientId)" class="dealer-seat-lockup">
               <span class="dealer-badge" data-testid="dealer-badge">庄</span>
               <span class="dealer-card-mark" data-testid="dealer-card">
-                <CardComp v-if="dealerInfoCard" :card="dealerInfoCard" :mode="appliedTableCardMode" size="xs" />
+                <CardComp v-if="dealerInfoCard" :card="dealerInfoCard" :class="{ 'face-matched': isFaceMatched(dealerInfoCard) }" :mode="appliedTableCardMode" size="xs" />
               </span>
             </span>
           </div>
@@ -402,6 +401,7 @@
                       :mode="appliedTableCardMode"
                       size="xs"
                       class="mini-card"
+                      :class="{ 'face-matched': isFaceMatched(card) }"
                       :title="cardLabel(card)"
                     />
                   </span>
@@ -410,35 +410,6 @@
             </div>
           </div>
           <OpponentRack v-if="showOpponentRacks" :count="playerHandCount(rightPlayer)" />
-        </div>
-      </section>
-
-      <section
-        v-if="flowBottomLeftPlayer"
-        class="flow-card flow-bottom-left"
-        :class="{ 'flow-empty': flowCardCount(flowBottomLeftPlayer.clientId) === 0 }"
-        data-flow-lane="bottom-left"
-        :data-flow-receiver-id="flowBottomLeftPlayer.clientId"
-        :data-flow-side="flowSide(flowBottomLeftPlayer.clientId)"
-        :aria-label="flowAccessibleTitle(flowBottomLeftPlayer.clientId)"
-      >
-        <p aria-hidden="true">{{ flowTitle(flowBottomLeftPlayer.clientId) }}</p>
-        <div v-if="paperTable" class="paper-flow-caption" aria-hidden="true">
-          <span class="paper-flow-origin">{{ flowSourceLabel(flowBottomLeftPlayer.clientId) }}流水</span>
-          <span class="paper-flow-count">{{ flowCardCount(flowBottomLeftPlayer.clientId) }}张</span>
-        </div>
-        <div class="discard-strip" tabindex="0" :aria-label="`${flowAccessibleTitle(flowBottomLeftPlayer.clientId)}，共${flowCardCount(flowBottomLeftPlayer.clientId)}张，可滚动查看`">
-          <CardComp
-            v-for="(card, index) in visibleFlowCards(flowBottomLeftPlayer.clientId)"
-            :key="`flow-bottom-left-${card.id}`"
-            :card="card"
-            :style="movingCardStyle(card.id)"
-            :mode="appliedTableCardMode"
-            size="xs"
-            class="discard-token"
-            :class="{ active: isActiveDiscardCard(flowBottomLeftPlayer.clientId, card, index) }"
-            :title="cardLabel(card)"
-          />
         </div>
       </section>
 
@@ -478,6 +449,7 @@
                     :mode="appliedTableCardMode"
                     size="xs"
                     class="mini-card"
+                    :class="{ 'face-matched': isFaceMatched(card) }"
                     :title="cardLabel(card)"
                   />
                 </template>
@@ -485,35 +457,6 @@
             </div>
           </div>
         </template>
-      </section>
-
-      <section
-        v-if="flowBottomRightPlayer"
-        class="flow-card flow-bottom-right"
-        :class="{ 'flow-empty': flowCardCount(flowBottomRightPlayer.clientId) === 0 }"
-        data-flow-lane="bottom-right"
-        :data-flow-receiver-id="flowBottomRightPlayer.clientId"
-        :data-flow-side="flowSide(flowBottomRightPlayer.clientId)"
-        :aria-label="flowAccessibleTitle(flowBottomRightPlayer.clientId)"
-      >
-        <p aria-hidden="true">{{ flowTitle(flowBottomRightPlayer.clientId) }}</p>
-        <div v-if="paperTable" class="paper-flow-caption" aria-hidden="true">
-          <span class="paper-flow-origin">{{ flowSourceLabel(flowBottomRightPlayer.clientId) }}流水</span>
-          <span class="paper-flow-count">{{ flowCardCount(flowBottomRightPlayer.clientId) }}张</span>
-        </div>
-        <div class="discard-strip" tabindex="0" :aria-label="`${flowAccessibleTitle(flowBottomRightPlayer.clientId)}，共${flowCardCount(flowBottomRightPlayer.clientId)}张，可滚动查看`">
-          <CardComp
-            v-for="(card, index) in visibleFlowCards(flowBottomRightPlayer.clientId)"
-            :key="`flow-bottom-right-${card.id}`"
-            :card="card"
-            :style="movingCardStyle(card.id)"
-            :mode="appliedTableCardMode"
-            size="xs"
-            class="discard-token"
-            :class="{ active: isActiveDiscardCard(flowBottomRightPlayer.clientId, card, index) }"
-            :title="cardLabel(card)"
-          />
-        </div>
       </section>
 
       <Transition name="deal-fade">
@@ -619,6 +562,8 @@
             <span ref="selfNameMeasureRef" class="self-name-measure" aria-hidden="true">{{ selfPlayer.name }}</span>
             <span ref="selfIdentityMetaRef" class="seat-identity-meta">
               <PlayerStatusIcon v-bind="statusIconProps(selfPlayer)" />
+            <span v-if="actionStamps.has(selfPlayer.clientId)" class="seat-stamp" aria-hidden="true"
+              data-testid="seat-stamp">{{ actionStamps.get(selfPlayer.clientId) }}</span>
               <span class="hand-count-badge" :aria-label="`剩余手牌 ${playerHandCount(selfPlayer)} 张`">{{ playerHandCount(selfPlayer) }}张</span>
               <span class="kan-count-badge" :aria-label="`开局声明暗坎 ${selfPlayer.declaredKongs} 个`">{{ selfPlayer.declaredKongs }}坎</span>
               <span class="group-score-badge" :class="{ positive: selfPlayer.visibleGroupScore > 0 }" :aria-label="`当前明示牌组基础分 ${selfPlayer.visibleGroupScore} 分`">牌面{{ selfPlayer.visibleGroupScore }}分</span>
@@ -627,7 +572,7 @@
             <span v-if="showDealerSeatMarker(selfPlayer.clientId)" class="dealer-seat-lockup" data-testid="self-dealer-lockup">
               <span class="dealer-badge" data-testid="dealer-badge">庄</span>
               <span class="dealer-card-mark" data-testid="dealer-card">
-                <CardComp v-if="dealerInfoCard" :card="dealerInfoCard" :mode="appliedTableCardMode" size="xs" />
+                <CardComp v-if="dealerInfoCard" :card="dealerInfoCard" :class="{ 'face-matched': isFaceMatched(dealerInfoCard) }" :mode="appliedTableCardMode" size="xs" />
               </span>
             </span>
           </div>
@@ -636,8 +581,19 @@
 
       <div class="dynamic-action-track" data-testid="dynamic-action-track">
         <slot name="declaration" />
+        <button v-if="listeningDetailWaits.length && (!canAct || canDiscard)"
+          ref="listeningToggleRef" type="button" class="wait-preview"
+          data-testid="listening-toggle" :aria-expanded="listeningDetailsOpen"
+          aria-controls="listening-details"
+          :aria-label="(selectedPreview ? selectedPreviewAccessibleLabel : currentListeningAccessibleLabel) + '，查看听牌详情'"
+          @click="toggleListeningDetails">
+          <span>听</span>
+          <strong>{{ getCardLabelText(listeningDetailWaits[0]!.card) }} 剩{{ listeningDetailWaits[0]!.visibleRemaining }}张</strong>
+          <span v-if="listeningDetailWaits.length > 1">+{{ listeningDetailWaits.length - 1 }}</span>
+        </button>
         <ChiChoices
           v-if="visibleChiChoices.length && responseCard"
+          :key="`${chiSelectionContextKey}|${props.decisionKey}|${props.responsePhase}`"
           :choices="visibleChiChoices"
           :senior-mode="seniorMode"
           :target="responseCard"
@@ -645,16 +601,18 @@
           :can-clear="Boolean(selectedChiCandidate || selectedChiCardIds.length)"
           @clear="clearChiSelection()"
           @choose="selectChiChoice"
+          @confirm="actionPanelRef?.submitSelectedChi()"
         />
         <ActionPanel
-          v-if="props.state?.phase === 'playing' && (canAct || canDiscard)"
+          v-if="props.state?.phase === 'playing' && (canAct || canDiscard || dockPaused)"
+          ref="actionPanelRef"
           class="embedded-actions action-dock"
           fixed-status
           :actions="props.actions ?? []"
           :can-act="canAct"
           :can-discard="canDiscard"
           :discard-label="discardConfirmLabel"
-          :has-discard-selection="Boolean(selectedDiscardCardId)"
+          :has-discard-selection="canConfirmDiscard"
           :discard-pending="Boolean(discardingCardId)"
           :is-current-turn="Boolean(props.isCurrentTurn)"
           :response-phase="props.responsePhase ?? ''"
@@ -666,7 +624,11 @@
           :selected-chi-candidate-id="selectedChiCandidate?.id ?? null"
           @confirm-discard="confirmDiscard"
           @submit="onSubmitAction"
-        />
+        >
+          <template #paused>
+            <strong data-testid="table-notice-toast">操作已暂停 · {{ effectiveInteractionPausedMessage }}</strong>
+          </template>
+        </ActionPanel>
 
       </div>
     </section>
@@ -712,17 +674,6 @@
         class="self-hand-panel"
         :class="{ 'has-toolbar': handLayout === 'paged' && handHasOverflow }"
       >
-        <button
-          v-if="listeningDetailWaits.length"
-          ref="listeningToggleRef"
-          class="listening-toggle"
-          type="button"
-          data-testid="listening-toggle"
-          :aria-expanded="listeningDetailsOpen"
-          aria-controls="listening-details"
-          aria-label="查看听牌详情"
-          @click="toggleListeningDetails"
-        >听</button>
         <div v-if="handLayout === 'paged' && handHasOverflow" class="hand-toolbar">
           <div class="hand-scroll-tools" data-testid="hand-scroll-tools">
             <button
@@ -768,6 +719,7 @@
               :key="`me-${card.id}`"
               :data-testid="`hand-card-${card.id}`"
               :data-card-id="card.id"
+              :data-group-boundary="groupedHand?.boundaries.has(card.id) ? 'true' : undefined"
               class="hand-card"
               :class="{
                 'mode-large': appliedOwnCardMode === 'large',
@@ -784,7 +736,9 @@
               :aria-label="isDealConcealedCard(card.id) ? undefined : handCardAccessibleLabel(card)"
               :tabindex="isDealConcealedCard(card.id) ? -1 : undefined"
               :disabled="isDealConcealedCard(card.id) || Boolean(discardingCardId) || (!canSelectHandCard(card) && !canExplainDiscardProtection(card))"
-              @click="selectHandCard(card.id)"
+              @click="selectHandCard(card, $event)"
+              @pointerenter="hoveredHandId = $event.pointerType === 'mouse' ? card.id : null"
+              @pointerleave="hoveredHandId = null"
               @dblclick.prevent="ensureHandCardSelected(card.id)"
             >
               <span v-if="state?.phase === 'declaring' && declarationMarks?.fish.includes(card.id)" class="hand-mark fish-mark">鱼</span>
@@ -837,6 +791,18 @@
         </div>
       </div>
     </Teleport>
+    <TableDialog
+      v-if="forfeitRequest"
+      id="forfeit-hu-dialog"
+      alert
+      title="当前可以胡牌，确定放弃吗？"
+      @close="cancelForfeit"
+    >
+      <div class="forfeit-options">
+        <button type="button" class="primary" @click="cancelForfeit">返回胡牌</button>
+        <button type="button" @click="confirmForfeit">确定放弃</button>
+      </div>
+    </TableDialog>
     <div class="fx-layer">
       <div
         v-for="flight in flights"
@@ -855,11 +821,14 @@
 <script setup lang="ts">
 import type { ListeningHints } from "@/types/game";
 import { computed, nextTick, onMounted, onUnmounted, onBeforeUpdate, onUpdated, ref, watch } from "vue";
+import TableDialog from "./TableDialog.vue";
 import ActionPanel from "./ActionPanel.vue";
 import ChiChoices from "./ChiChoices.vue";
 import { chiChoices } from "@/utils/chiChoices";
+import { groupHandCards } from "@/utils/cardSort";
 import CardBack from "./CardBack.vue";
 import CardComp from "./Card.vue";
+import RiverHistory from "./RiverHistory.vue";
 import PlayerStatusIcon from "./PlayerStatusIcon.vue";
 import OpponentRack from "./OpponentRack.vue";
 import type {
@@ -940,6 +909,7 @@ const props = defineProps<{
   seniorMode?: boolean;
   roomForTwoHandRows?: boolean;
   handLayout?: "single" | "paged";
+  showListening?: boolean;
   listeningHints?: ListeningHints | null;
   acceptedStateRevision?: number;
   declarationMarks?: { fish: string[]; kong: string[] };
@@ -948,6 +918,9 @@ const props = defineProps<{
   privateHand: Card[];
   mySeatId: string;
   canDiscard?: boolean;
+  sendDiscard: (cardId: string) => boolean;
+  groupHand?: boolean;
+  doubleClickDiscard?: boolean;
   actions?: AvailableAction[];
   canAct?: boolean;
   isCurrentTurn?: boolean;
@@ -974,7 +947,6 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   geometryBusy: [busy: boolean];
-  discardCard: [cardId: string];
   submitAction: [request: ActionRequest];
 }>();
 
@@ -1026,18 +998,31 @@ const rightPlayer = computed<PlayerState | null>(() =>
 const leftPlayer = computed<PlayerState | null>(() =>
   props.seatDirection === "clockwise" ? orderedPlayers.value[1] ?? null : orderedPlayers.value[3] ?? null,
 );
-const flowTopLeftPlayer = computed<PlayerState | null>(() =>
-  props.seatDirection === "clockwise" ? topPlayer.value : leftPlayer.value,
-);
-const flowTopRightPlayer = computed<PlayerState | null>(() =>
-  props.seatDirection === "clockwise" ? rightPlayer.value : topPlayer.value,
-);
-const flowBottomLeftPlayer = computed<PlayerState | null>(() =>
-  props.seatDirection === "clockwise" ? leftPlayer.value : selfPlayer.value,
-);
-const flowBottomRightPlayer = computed<PlayerState | null>(() =>
-  props.seatDirection === "clockwise" ? selfPlayer.value : rightPlayer.value,
-);
+const flowLanes = computed(() => {
+  const clockwise = props.seatDirection === "clockwise";
+  const receivers = {
+    "top-left": clockwise ? topPlayer.value : leftPlayer.value,
+    "top-right": clockwise ? rightPlayer.value : topPlayer.value,
+    "bottom-left": clockwise ? leftPlayer.value : selfPlayer.value,
+    "bottom-right": clockwise ? selfPlayer.value : rightPlayer.value,
+  };
+  return Object.entries(receivers).flatMap(([position, player]) => player
+    ? [{ position, receiverId: player.clientId, cards: flowCards(player.clientId) }]
+    : []);
+});
+const riverHistoryOpen = ref(false);
+// Rows name the source. flowCards takes the receiver, in authoritative seat
+// order starting at me, independent of the visual clockwise setting.
+const riverHistoryRows = computed(() => orderedPlayers.value.map((player, index) => ({
+  label: ["上家来牌", "我的弃牌", "下家弃牌", "对家弃牌"][index],
+  cards: flowCards(player.clientId),
+})));
+function openRiverHistory(event: MouseEvent) {
+  const lane = event.currentTarget as HTMLElement;
+  lane.querySelector<HTMLElement>(".discard-strip")?.focus({ preventScroll: true });
+  riverHistoryOpen.value = true;
+}
+watch(() => props.state?.phase, () => { riverHistoryOpen.value = false; });
 const quickPhraseSpeakerName = computed(() => {
   const speaker = props.players.find((player) => player.clientId === props.quickPhrase?.seatId);
   if (!speaker) return "牌友";
@@ -1046,6 +1031,7 @@ const quickPhraseSpeakerName = computed(() => {
 const discardingCardId = ref<string | null>(null);
 const selectedDiscardCardId = ref<string | null>(null);
 const discardProtectionMessage = ref("");
+const actionPanelRef = ref<InstanceType<typeof ActionPanel> | null>(null);
 const selectedChiCardIds = ref<string[]>([]);
 const chiDraftCleared = ref(false);
 const chiAutoSelectionBlockedKey = ref("");
@@ -1716,19 +1702,7 @@ const tableFlights = computed(() => coordinateMotionSuppressed.value ? [] : acti
   }];
 })));
 
-function flowCardCount(playerId: string): number {
-  return flowCards(playerId).length;
-}
-
-function visibleFlowCards(playerId: string): Card[] {
-  return flowCards(playerId);
-}
-
-function isActiveDiscardCard(playerId: string, card: Card, index: number): boolean {
-  const cards = visibleFlowCards(playerId);
-  if (index !== cards.length - 1) {
-    return false;
-  }
+function isActiveDiscardCard(playerId: string, card: Card): boolean {
   const pending = responseCard.value;
   if (!pending || pending.source !== "upper") {
     return false;
@@ -1785,6 +1759,8 @@ const effectiveInteractionPausedMessage = computed(() => {
   }
   return "";
 });
+const dockPaused = computed(() => props.state?.phase === "playing" && !canAct.value && !canDiscard.value &&
+  Boolean(effectiveInteractionPausedMessage.value));
 const canConfirmDiscard = computed(() => {
   const selectedId = selectedDiscardCardId.value;
   if (!selectedId || !canDiscard.value) {
@@ -1807,10 +1783,15 @@ const displayPrivateHand = computed<Card[]>(() => {
   return props.privateHand.slice(0, limit);
 });
 const visibleHandCardIds = computed(() => new Set(displayPrivateHand.value.map((card) => card.id)));
+const groupedHand = computed(() =>
+  props.groupHand && props.state?.phase === "playing" && !handPresentationBusy.value
+    ? groupHandCards(displayPrivateHand.value)
+    : null,
+);
 const handLayoutCards = computed<Card[]>(() =>
   props.handLayout !== "paged" && handPresentationBusy.value
     ? props.privateHand
-    : displayPrivateHand.value,
+    : groupedHand.value?.cards ?? displayPrivateHand.value,
 );
 // Eleven columns keep a full 21-card hand in reading order on a spacious display.
 const twoRowHand = computed(() => props.seniorMode && props.roomForTwoHandRows
@@ -1829,7 +1810,7 @@ const isResponseCardDrawHidden = computed(
   () => Boolean(drawHiddenCardId.value) && responseCard.value?.id === drawHiddenCardId.value,
 );
 const activeChiCandidates = computed<ActionCandidate[]>(() => {
-  if (!canAct.value) {
+  if (!canAct.value || canDiscard.value) {
     return [];
   }
   const entry = (props.actions ?? []).find(
@@ -1846,7 +1827,12 @@ const chiSelectionContextKey = computed(() => {
   return `${props.state?.roomId ?? ""}|${props.state?.completedRounds ?? 0}|${targetId}`;
 });
 const chiSelectionDraftActive = computed(
-  () => chiSelectionAvailable.value || Boolean(chiSelectionContextKey.value && selectedChiCardIds.value.length > 0),
+  // Private candidates may briefly disappear as a collective response becomes
+  // local. Only keep that draft while responding, never while discarding.
+  () => !canDiscard.value && (chiSelectionAvailable.value || Boolean(
+    chiSelectionContextKey.value && selectedChiCardIds.value.length &&
+    ["collective", "local_upper", "local_draw"].includes(props.state?.responsePhase),
+  )),
 );
 const selectedChiCandidate = computed<ActionCandidate | null>(() => {
   if (chiDraftCleared.value) return null;
@@ -1858,6 +1844,7 @@ const selectedChiCandidate = computed<ActionCandidate | null>(() => {
 });
 const effectiveActionFeedback = computed<ActionFeedback | null>(() => props.actionFeedback ?? null);
 const tableNoticeText = computed(() => {
+  if (dockPaused.value) return "";
   if (chiValidationMessage.value) return chiValidationMessage.value;
   if (props.actionFeedback?.status === "rejected" && props.actionFeedback.visible !== false) {
     return props.actionFeedback.message;
@@ -1919,24 +1906,34 @@ const ACTION_LABELS: Record<string, string> = {
   ZHUA: "抓",
   PASS: "过",
   TIMEOUT_PASS: "超时过",
+  TIMEOUT_DISCARD: "超时出",
+  DRAW_GENERAL: "摸将",
   FORCE_TAKE: "吃",
 };
 
-const latestSeatAction = computed<{ actorId: string; label: string } | null>(() => {
-  const active = rawTableEvents.value.find(event => event.startsAt <= presentationNow.value && event.endsAt > presentationNow.value);
-  const action = String(active?.action ?? props.state?.lastAction ?? "").trim();
-  if (!action) {
-    return null;
+// Only the public event timeline drives the center text. The arrow has
+// its own turn cursor. A completed meld remains readable by its seat.
+const latestSeatAction = computed(() => {
+  const now = presentationNow.value;
+  const active = rawTableEvents.value.find(event => event.startsAt <= now && event.endsAt > now);
+  if (!active?.action) return null;
+  const { actor, keyword } = parseActionDescriptor(active.action);
+  const last = parseActionDescriptor(String(props.state?.lastAction ?? ""));
+  const special = last.actor === actor && (last.keyword === "TIMEOUT_DISCARD" && keyword === "DISCARD" ||
+    last.keyword === "DRAW_GENERAL" && keyword === "ZHUA");
+  const label = ACTION_LABELS[special ? last.keyword : keyword];
+  return actor && label ? { actorId: actor, label } : null;
+});
+const actionStamps = computed(() => {
+  const stamps = new Map<string, string>();
+  // The animation clock stops when the last card lands.
+  const now = Math.max(presentationTick.value, nowMs.value) + Number(props.state?.presentationClockOffsetMs ?? 0);
+  for (const event of rawTableEvents.value) {
+    if (!event.action || event.startsAt > now || event.endsAt + 1200 <= now) continue;
+    const { actor, keyword } = parseActionDescriptor(event.action);
+    if (actor && ["CHI", "PENG", "KAI", "HU"].includes(keyword)) stamps.set(actor, ACTION_LABELS[keyword]!);
   }
-  const { actor, keyword } = parseActionDescriptor(action);
-  if (!actor) {
-    return null;
-  }
-  const label = ACTION_LABELS[keyword];
-  if (!label) {
-    return null;
-  }
-  return { actorId: actor, label };
+  return stamps;
 });
 
 const publicCollectiveSeconds = computed<number | null>(() => {
@@ -1954,7 +1951,7 @@ const fixedClockText = computed(() => {
   return deadline > time ? `${Math.ceil((deadline - time) / 1000)}秒` : '—';
 });
 const activeHints = computed(() => {
-  const hints = props.listeningHints;
+  const hints = props.showListening === false ? null : props.listeningHints;
   return !effectiveInteractionPausedMessage.value && hints?.stateRevision === (props.acceptedStateRevision ?? props.state?.stateRevision) && hints?.decisionKey === props.decisionKey ? hints : null;
 });
 const currentListeningWaits = computed(() => activeHints.value?.currentWaits ?? []);
@@ -1970,6 +1967,19 @@ function isListeningDiscard(cardId: string): boolean {
   return markedListeningRoutes.value.some((route) => route.discardCardId === cardId);
 }
 function handCardById(id: string): Card | undefined { return props.privateHand.find((card) => card.id === id); }
+const hoveredHandId = ref<string | null>(null);
+const highlightedFace = computed(() => {
+  const selectedId = chiSelectionDraftActive.value
+    ? selectedChiCardIds.value.length === 1 ? selectedChiCardIds.value[0] : null
+    : selectedDiscardCardId.value;
+  const id = hoveredHandId.value ?? selectedId;
+  return id && !isDealConcealedCard(id) ? handCardById(id) : null;
+});
+function isFaceMatched(card: Card): boolean {
+  const face = highlightedFace.value;
+  return face?.color === card.color && face.type === card.type;
+}
+
 const selectedPreview = computed(() => canDiscard.value
   ? handCardById(selectedDiscardCardId.value ?? "")
   : undefined);
@@ -1981,6 +1991,7 @@ const selectedDiscardListeningRoute = computed(() => selectedPreview.value
   : undefined);
 const listeningDetailWaits = computed(() => selectedPreview.value ? selectedDiscardListeningRoute.value?.waits ?? [] : currentListeningWaits.value);
 const listeningDetailTitle = computed(() => selectedPreview.value ? "打出此牌后听" : "当前听牌");
+let pinnedListening = false;
 let listeningCloseTimer: ReturnType<typeof setTimeout> | null = null;
 function pauseListeningTimer() {
   if (listeningCloseTimer) clearTimeout(listeningCloseTimer);
@@ -1988,12 +1999,12 @@ function pauseListeningTimer() {
 }
 function restartListeningTimer() {
   pauseListeningTimer();
-  if (!listeningDetailsOpen.value || listeningDetailsRef.value?.contains(document.activeElement)) return;
+  if (pinnedListening || !listeningDetailsOpen.value || listeningDetailsRef.value?.contains(document.activeElement)) return;
   listeningCloseTimer = setTimeout(() => closeListeningDetails(), 5000);
 }
 function toggleListeningDetails() {
   if (listeningDetailsOpen.value) closeListeningDetails();
-  else { listeningDetailsOpen.value = true; restartListeningTimer(); }
+  else { pinnedListening = true; listeningDetailsOpen.value = true; }
 }
 watch(() => selectedPreview.value?.id, () => {
   closeListeningDetails();
@@ -2080,6 +2091,11 @@ const chiReceipt = computed(() => {
   return `${player?.name || "牌友"}${ACTION_LABELS[keyword]}了${getCardLabelText(target)}，你的吃牌已取消`;
 });
 const flowStatusText = computed(() => {
+  if (dockPaused.value) return "";
+  const feedback = props.actionFeedback;
+  if (feedback?.status === "pending" && feedback.visible && feedback.decisionKey === props.decisionKey) {
+    return feedback.message;
+  }
   if (chiReceipt.value) return chiReceipt.value;
   if (props.deferredChiPending) return "已确认吃，等待本牌轮到你";
   if (props.deferredGrabPending) return "已确认抓，等待本牌轮到你";
@@ -2140,8 +2156,10 @@ const dealerCeremonyCard = computed<Card | null>(() => {
 });
 
 const previousRoundSummary = computed(() => {
-  if (!props.state?.previousWinnerId) return Number(props.state?.completedRounds ?? 0) > 0 && props.state?.dealerPickerId
-    ? "上局流局，由原庄对家翻牌定庄" : "";
+  if (!props.state?.previousWinnerId) {
+    if (!props.state?.completedRounds || !props.state.dealerPickerId) return "";
+    return props.state.roomMode === "match" ? "同桌续局，翻牌定庄" : "上局流局，由原庄对家翻牌定庄";
+  }
   const name = props.state.previousWinnerName || props.players.find(player => player.clientId === props.state?.previousWinnerId)?.name || "牌友";
   const result = props.state.previousHuType === "big" ? `上局${name}大胡`
     : props.state.previousHuType === "small" ? `上局${name}小胡` : `上局赢家：${name}`;
@@ -2308,7 +2326,16 @@ function isDiscardProtectedCard(card: Card): boolean {
 }
 
 function canExplainDiscardProtection(card: Card): boolean {
-  return canDiscard.value && !chiSelectionDraftActive.value && isDiscardProtectedCard(card);
+  return props.state?.phase === "playing" && !handPresentationBusy.value &&
+    !selfPlayer.value?.isBot && !selfPlayer.value?.isAutoPlay &&
+    !chiSelectionDraftActive.value && isDiscardProtectedCard(card);
+}
+
+function explainProtectedDiscard(card: Card): void {
+  selectedDiscardCardId.value = null;
+  discardProtectionMessage.value = card.type === "jiang" || card.color === "gold"
+    ? "将牌和金条不能当普通弃牌打出"
+    : `本局须保 ${selfPlayer.value?.declaredKongs ?? 0} 坎，打出这张会低于须保留的坎数`;
 }
 
 function selectDiscardCard(cardId: string): void {
@@ -2316,10 +2343,7 @@ function selectDiscardCard(cardId: string): void {
   const picked = props.privateHand.find((card) => card.id === cardId);
   if (!picked) return;
   if (canExplainDiscardProtection(picked)) {
-    selectedDiscardCardId.value = null;
-    discardProtectionMessage.value = picked.type === "jiang" || picked.color === "gold"
-      ? "将牌和金条不能当普通弃牌打出"
-      : `本局须保 ${selfPlayer.value?.declaredKongs ?? 0} 坎，打出这张会低于须保留的坎数`;
+    explainProtectedDiscard(picked);
     return;
   }
   if (!canPreselectDiscardCard(picked)) return;
@@ -2327,8 +2351,27 @@ function selectDiscardCard(cardId: string): void {
   selectedDiscardCardId.value = selectedDiscardCardId.value === cardId ? null : cardId;
 }
 
-function selectHandCard(cardId: string): void {
+// Touch browsers do not consistently dispatch dblclick. Require two pointer
+// clicks on the same legal id during one discard decision. Keyboard activation
+// continues to use the dedicated confirmation button.
+let firstDiscardClick: { id: string; at: number } | null = null;
+watch([canDiscard, () => props.decisionKey, () => props.groupHand, () => props.doubleClickDiscard], () => {
+  firstDiscardClick = null;
+});
+
+function selectHandCard(card: Card, event: MouseEvent): void {
+  const cardId = card.id;
+  const previousClick = firstDiscardClick;
+  firstDiscardClick = null;
   if (!chiSelectionDraftActive.value) {
+    if (props.doubleClickDiscard && event.detail > 0 && canDiscardCard(card)) {
+      if (previousClick?.id === cardId && event.timeStamp - previousClick.at <= 350) {
+        selectedDiscardCardId.value = cardId;
+        confirmDiscard();
+        return;
+      }
+      firstDiscardClick = { id: cardId, at: event.timeStamp };
+    }
     selectDiscardCard(cardId);
     return;
   }
@@ -2345,6 +2388,7 @@ function selectHandCard(cardId: string): void {
 }
 
 function ensureHandCardSelected(cardId: string): void {
+  if (discardingCardId.value) return;
   if (!chiSelectionDraftActive.value) {
     const picked = props.privateHand.find((card) => card.id === cardId);
     if (picked && canPreselectDiscardCard(picked)) {
@@ -2359,7 +2403,7 @@ function ensureHandCardSelected(cardId: string): void {
 }
 
 function clearChiSelection(event?: KeyboardEvent): void {
-  if (!chiSelectionAvailable.value || props.deferredChiPending || (!selectedChiCandidate.value && !selectedChiCardIds.value.length)) return;
+  if (props.deferredChiPending || (!selectedChiCandidate.value && !selectedChiCardIds.value.length)) return;
   chiDraftCleared.value = true;
   event?.preventDefault();
   blockChiAutoSelectionForCurrentTarget();
@@ -2369,6 +2413,7 @@ function clearChiSelection(event?: KeyboardEvent): void {
 function closeListeningDetails(restoreFocus = false): void {
   pauseListeningTimer();
   if (!listeningDetailsOpen.value) return;
+  pinnedListening = false;
   listeningDetailsOpen.value = false;
   if (restoreFocus) void nextTick(() => listeningToggleRef.value?.focus());
 }
@@ -2402,6 +2447,9 @@ function updateHandLayoutState(): void {
   const panelStyle = panel ? getComputedStyle(panel) : null;
   const available = panel ? panel.clientWidth - (parseFloat(panelStyle!.paddingLeft) || 0) - (parseFloat(panelStyle!.paddingRight) || 0) : viewport?.clientWidth ?? 0;
   const count = handLayoutCards.value.length;
+  const boundary = hand.querySelector<HTMLElement>('[data-group-boundary="true"]');
+  const groupSpacing = boundary ? (parseFloat(getComputedStyle(boundary).marginInlineStart) || 0) *
+    (groupedHand.value?.boundaries.size ?? 0) : 0;
   // Keep landing rectangles stable during motion unless the hand outgrows
   // the count that the single-row scale was measured for.
   const keepGeometry = handScaleReady.value && (props.handLayout === "paged" || count <= handScaleCardCount)
@@ -2422,7 +2470,7 @@ function updateHandLayoutState(): void {
       const padding = parseFloat(style.paddingLeft) + parseFloat(style.paddingRight);
       // Single mode fits every authoritative card, including concealed opening cards.
       // Only paged mode reserves toolbar space and enforces large touch targets.
-      const spacing = padding + gap * Math.max(0, count - 1) + 4;
+      const spacing = padding + gap * Math.max(0, count - 1) + groupSpacing + 4;
       needsOverflow = false;
       const fit = (available - spacing) / (naturalWidth * count);
       const nextScale = Math.min(1, Math.max(0.01, fit));
@@ -2438,7 +2486,7 @@ function updateHandLayoutState(): void {
     handScale.value = 1;
     const cards = Array.from(hand.querySelectorAll<HTMLElement>('.hand-card'));
     const style = getComputedStyle(hand);
-    needsOverflow = cards.reduce((width, card) => width + card.offsetWidth, 0)
+    needsOverflow = cards.reduce((width, card) => width + card.offsetWidth, groupSpacing)
       + (parseFloat(style.columnGap) || 0) * Math.max(0, cards.length - 1)
       + (parseFloat(style.paddingLeft) || 0) + (parseFloat(style.paddingRight) || 0) > available + 2;
   }
@@ -2665,6 +2713,7 @@ function confirmDiscard(): void {
   }
   const cardElement = Array.from(selfHandRef.value?.querySelectorAll<HTMLElement>("[data-card-id]") ?? [])
     .find((element) => element.dataset.cardId === cardId);
+  if (!props.sendDiscard(cardId)) return;
   if (localDiscardAckTimer) {
     clearTimeout(localDiscardAckTimer);
     localDiscardAckTimer = null;
@@ -2682,7 +2731,6 @@ function confirmDiscard(): void {
     locallyAnimatedDiscardCardId.value = null;
   }
   discardingCardId.value = cardId;
-  emit("discardCard", cardId);
   if (discardPendingTimer) {
     clearTimeout(discardPendingTimer);
   }
@@ -2694,7 +2742,39 @@ function confirmDiscard(): void {
   }, 2500);
 }
 
-function onSubmitAction(request: ActionRequest): void {
+function resetChiDraft(): void {
+  selectedChiCardIds.value = [];
+  chiDraftCleared.value = false;
+  chiValidationMessage.value = "";
+}
+
+const forfeitRequest = ref<ActionRequest | null>(null);
+const canHu = computed(() => canAct.value && props.actions?.some(item => item.action === "hu" && item.enabled));
+
+// Never apply a confirmation to a new card, decision or set of candidates.
+watch([canHu, () => props.decisionKey, chiSelectionContextKey, () => props.responsePhase,
+  () => props.actions?.map(item => [item.action, item.enabled, item.deferred,
+    ...(item.candidates?.map(candidate => candidate.id) ?? [])].join(":")).join("|")],
+  () => { forfeitRequest.value = null; });
+
+function cancelForfeit() {
+  forfeitRequest.value = null;
+  void nextTick(() => boardRef.value?.querySelector<HTMLButtonElement>('[data-testid="action-hu"]')?.focus());
+}
+
+function confirmForfeit() {
+  const request = forfeitRequest.value;
+  forfeitRequest.value = null;
+  if (request && canHu.value) onSubmitAction(request, true);
+}
+
+function onSubmitAction(request: ActionRequest, confirmed = false): void {
+  const action = typeof request === "string" ? request : request.action;
+  if (!confirmed && canHu.value && ["pass", "peng", "chi"].includes(action) &&
+      (action !== "chi" || selectedChiCandidate.value)) {
+    forfeitRequest.value = request;
+    return;
+  }
   if (typeof request !== "string" && request.action === "chi" && activeChiCandidates.value.length > 0) {
     if (!selectedChiCandidate.value) {
       showChiValidationMessage(selectedChiCardIds.value.length === 0
@@ -2712,6 +2792,7 @@ function onSubmitAction(request: ActionRequest): void {
   }
   const isPriorityPass = request === "pass" && props.responsePhase === "collective";
   const isChi = typeof request === "object" && request.action === "chi";
+  if (!isChi) resetChiDraft();
   if (!isChi && !isPriorityPass) {
     confirmedChi.value = null;
   }
@@ -3285,6 +3366,21 @@ watch(
 watch(selfIdentityRef, observeSelfNameFit);
 watch(() => props.decisionKey, () => closeListeningDetails());
 watch([() => props.decisionKey, canDiscard], () => { discardProtectionMessage.value = ""; });
+watch([canDiscard, () => props.legalDiscardCardIds], ([discarding, legalIds]) => {
+  if (!discarding) return;
+  const selected = selectedDiscardCardId.value;
+  if (selected && legalIds && !legalIds.includes(selected)) {
+    const card = props.privateHand.find(item => item.id === selected);
+    if (card) explainProtectedDiscard(card);
+  }
+});
+watch(canDiscard, discarding => {
+  if (discarding) resetChiDraft();
+});
+watch(() => props.state?.phase, phase => {
+  // Background tabs may miss DECLARING while requestAnimationFrame is paused.
+  if (phase === "playing" || phase === "ended") clearDealAnimationRuntime(true);
+});
 watch(listeningDetailWaits, (waits) => {
   if (!waits.length) closeListeningDetails();
 });
@@ -3384,7 +3480,7 @@ watch(
 
 // Settle the new count's scale after mounting, before its first paint.
 watch(
-  () => handLayoutCards.value.map((card) => card.id).join("|"),
+  () => [props.groupHand, handLayoutCards.value.map((card) => card.id).join("|")],
   () => updateHandLayoutState(),
   { flush: "post" },
 );
@@ -3419,10 +3515,8 @@ watch(
       return;
     }
     activeChiSelectionContextKey = contextKey;
-    chiDraftCleared.value = false;
     chiAutoSelectionBlockedKey.value = "";
-    selectedChiCardIds.value = [];
-    chiValidationMessage.value = "";
+    resetChiDraft();
   },
   { immediate: true },
 );
@@ -3545,6 +3639,8 @@ watch(() => [props.tableLayout, props.tableCardMode, props.ownCardMode, flights.
 </script>
 
 <style scoped>
+.forfeit-options { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+
 .previous-winner-badge { font-size: 10px; line-height: 14px; white-space: nowrap; color: var(--ui-accent-text); }
 .previous-round-summary { margin: 0; max-width: 240px; font-size: 12px; text-align: center; }
 .dealer-count-token { position: absolute; z-index: 32; display: grid; place-items: center; width: 38px; height: 38px; border-radius: 50%; border: 3px solid var(--ui-gold-text, #b87912); background: var(--ui-panel, #fff7df); color: var(--ui-text); box-shadow: 0 0 16px rgba(210, 163, 55, .55); font-size: 25px; font-weight: 850; transform: translate(-50%, -50%); transition: left 480ms ease-in-out, top 480ms ease-in-out; pointer-events: none; }
@@ -6026,19 +6122,40 @@ watch(() => [props.tableLayout, props.tableCardMode, props.ownCardMode, flights.
   font-size: 0.78rem;
 }
 
-.listening-toggle {
+.board .wait-preview {
+  min-width: 0;
+  min-height: 44px;
+  flex: 1 1 auto;
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  justify-content: center;
+  padding: 2px 6px;
+  color: var(--ui-text, white);
+  background: var(--ui-panel, #154c3c);
+  border: 1px solid #55b68f;
+  border-radius: 8px;
+  font-size: 15px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.wait-preview span:first-child { padding: 2px 4px; background: #ffdc94; color: #3a2509; border-radius: 5px; }
+.board .wait-preview + .action-dock { flex: 0 0 auto; }
+.board .seat-identity { position: relative; }
+.board .seat-stamp {
   position: absolute;
-  right: 0.3rem;
-  top: 0.3rem;
-  z-index: 10;
-  min-width: 2rem;
-  min-height: 2rem;
-  padding: 0.15rem 0.42rem;
-  border: 1px solid rgba(52, 211, 153, 0.78);
-  border-radius: 0.48rem;
-  background: rgba(var(--ui-panel-rgb, 6, 78, 59), 0.94);
-  color: var(--ui-text, #ecfdf5);
+  top: 1px;
+  left: 0;
+  pointer-events: none;
+  background: #842a21;
+  color: #fff0c5;
+  border: 2px double currentColor;
+  border-radius: 4px;
+  padding: 1px 4px;
+  z-index: 3;
+  font-size: 18px;
   font-weight: 900;
+  line-height: 1.1;
 }
 
 .listening-popover {
@@ -6275,7 +6392,7 @@ watch(() => [props.tableLayout, props.tableCardMode, props.ownCardMode, flights.
   .board[data-table-layout="classic"] :is(.flow-top-left, .flow-top-right) { margin-inline: 1px; padding: 1px; }
 }
 
-.listening-details { grid-row: 1; grid-column: 1; align-self: end; justify-self: end; position: relative; z-index: 20; width: min(32%, 24rem); max-height: min(100%, 7rem); min-height: 0; box-sizing: border-box; margin: .25rem; padding: .3rem; border: 1px solid var(--ui-border, #64748b); border-radius: .6rem; background: var(--ui-panel, #0f172a); color: var(--ui-text, #f8fafc); display: flex; flex-direction: column; box-shadow: 0 3px 12px #0003; }
+.listening-details { grid-row: 1; grid-column: 1; align-self: end; justify-self: center; position: relative; z-index: 20; width: min(32%, 24rem); max-height: min(100%, 7rem); min-height: 0; box-sizing: border-box; margin: .25rem; padding: .3rem; border: 1px solid var(--ui-border, #64748b); border-radius: .6rem; background: var(--ui-panel, #0f172a); color: var(--ui-text, #f8fafc); display: flex; flex-direction: column; box-shadow: 0 3px 12px #0003; }
 .listening-details header { display: flex; align-items: center; justify-content: space-between; gap: .25rem; font-size: 13px; }
 .listening-details header button { background: transparent; border: 0; color: inherit; min-width: 28px; min-height: 28px; }
 .listening-details-cards { display: flex; flex-wrap: wrap; gap: .5rem .3rem; padding: .45rem .15rem .15rem; overflow: auto; min-height: 0; max-height: 5.3rem; }
@@ -6380,6 +6497,9 @@ watch(() => [props.tableLayout, props.tableCardMode, props.ownCardMode, flights.
 .board .hand.single-line .hand-card { width: calc(var(--hand-width) * var(--hand-scale, 1)); min-width: 0; min-height: 0; }
 .board .hand .hand-card:first-child { margin-inline-start: auto; }
 .board .hand .hand-card:last-child { margin-inline-end: auto; }
+.board .hand .hand-card[data-group-boundary] { margin-inline-start: 6px; }
+.board.senior-hand .hand .hand-card[data-group-boundary] { margin-inline-start: 3px; }
+.board.two-row-hand .hand .hand-card[data-group-boundary] { padding-inline-start: 5px; }
 .board .hand .hand-card :deep(.card) { box-sizing: border-box; width: 100%; height: 100%; font-size: calc(var(--hand-font) * var(--hand-scale, 1)); }
 .board .hand-viewport { min-height: 0; }
 .board .self-hand-panel { gap: 0; }
@@ -6475,11 +6595,22 @@ watch(() => [props.tableLayout, props.tableCardMode, props.ownCardMode, flights.
 .board .self-hand-panel { --hand-tools-width: 104px; }
 .board .self-hand-panel.has-toolbar { grid-template-rows: minmax(0, 1fr); }
 .board .has-toolbar .hand-viewport { width: calc(100% - var(--hand-tools-width)); margin-inline: calc(var(--hand-tools-width) / 2); }
-.board .has-toolbar .hand { padding-bottom: 16px; }
+.board .has-toolbar .hand-viewport .cards.hand { padding-block: 6px 16px; scrollbar-width: none; }
 .board .hand-toolbar { position: absolute; inset: 0; pointer-events: none; }
 .board .hand-scroll-tools { position: relative; width: 100%; height: 100%; justify-content: space-between; }
 .board .hand-scroll-tools button { pointer-events: auto; width: 48px; min-width: 48px; height: 44px; min-height: 44px; padding: 0; font-size: 13px; }
-.board .hand-visible-range { position: absolute; bottom: 1px; left: 50%; transform: translateX(-50%); font-size: 13px; }
+.board .hand-visible-range {
+  position: absolute;
+  bottom: 0;
+  left: 50%;
+  transform: translateX(-50%);
+  box-sizing: border-box;
+  height: 16px;
+  border: 0;
+  font-size: 13px;
+  line-height: 16px;
+  white-space: nowrap;
+}
 /* SE: preserve complete card rows inside the table's finite height. */
 @media (max-height: 340px), (max-width: 340px) {
   .board[data-table-layout="classic"] .table,
@@ -6491,8 +6622,6 @@ watch(() => [props.tableLayout, props.tableCardMode, props.ownCardMode, flights.
   .board[data-table-layout="classic"] :is(.flow-bottom-left, .flow-bottom-right) .discard-strip { padding-block: 0; }
   .board[data-table-layout="classic"] .self-groups-card { padding-block: 0; }
   .board[data-table-layout="classic"].hand-overflow:not(.dealer-ceremony-active) { grid-template-rows: minmax(0, 1fr) minmax(44px, auto) 76px; }
-  .board[data-table-layout="classic"] .has-toolbar .hand { padding-top: 6px; padding-bottom: 16px; }
-  .board[data-table-layout="classic"] .hand-visible-range { height: 16px; }
 }
 /* Use App's settled effective viewport so portrait rotation has identical geometry. */
 .board[data-table-layout="classic"].small-table-viewport .table {

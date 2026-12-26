@@ -116,20 +116,30 @@ test("canPeng rejects jiang and gold response", () => {
 test("canChi pair mode with two exact cards consumes two from hand", () => {
   const response = c("rj", "red", "ju");
   const hand = [c("rj1", "red", "ju"), c("rj2", "red", "ju")];
-  const plans = getChiPlans(hand, response, []);
-  const pair = plans.find((x) => x.kind === "pair");
-  assert.ok(pair);
-  assert.equal(pair!.handCards.length, 2);
-  assert.equal(pair!.poolCards.length, 0);
+  // Retain the historical test title. Consuming both is exclusively Peng.
+  assert.equal(canChi(hand, response), false);
+  assert.deepEqual(getChiPlans(hand, response), []);
+  assert.deepEqual(getPengPlans(hand, response), [{ kind: "hand", handCards: hand }]);
+  const pair = getChiPlans(hand.slice(0, 1), response).find(plan => plan.kind === "pair");
+  assert.deepEqual(pair?.handCards, [hand[0]]);
+  assert.deepEqual(pair?.poolCards, []);
 });
 
 test("getChiPlans lets a player choose any exact pair identities", () => {
   const response = c("rj", "red", "ju");
   const hand = [c("rj1", "red", "ju"), c("rj2", "red", "ju"), c("rj3", "red", "ju")];
-  const pairs = getChiPlans(hand, response, []).filter((plan) => plan.kind === "pair");
+  assert.equal(getChiPlans(hand, response).some(plan => plan.kind === "pair"), false);
+  const pairs = getPengPlans(hand, response);
   assert.equal(pairs.length, 3);
   assert.deepEqual(
     new Set(pairs.map((plan) => plan.handCards.map((card) => card.id).sort().join("|"))),
     new Set(["rj1|rj2", "rj1|rj3", "rj2|rj3"]),
   );
+});
+
+test("a matching triplet is only Peng while a different Chi on the same response remains legal", () => {
+  const response = c("incoming", "red", "ju");
+  const hand = [c("a", "red", "ju"), c("b", "red", "ju"), c("m", "red", "ma"), c("p", "red", "pao")];
+  assert.deepEqual(getChiPlans(hand, response).map(plan => plan.kind), ["jmp"]);
+  assert.deepEqual(getPengPlans(hand, response).map(plan => plan.handCards), [hand.slice(0, 2)]);
 });

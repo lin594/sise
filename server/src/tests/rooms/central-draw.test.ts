@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { FourColorGameRoom } from "../../rooms/GameRoom.js";
 import { GameState, PlayerState } from "../../schema/game-state.schema.js";
+import { calculateVisibleGroupScore } from "../../rooms/flow/match-runtime.js";
 import { createPendingResponse } from "../../rooms/flow/support.js";
 import { readTableTransitions } from "../../rooms/flow/table-presentation.js";
 import type { Card } from "../../rules/types.js";
@@ -182,4 +183,30 @@ test("a single human downstream preview never blocks the bot drawer's own Chi", 
   assert.equal(room.state.players.get("B").exposedArea.some((entry: any) => entry.id === "preview-draw"), true);
   assert.deepEqual(room.playerHands.get("C"), hand);
   room.clearCollectiveTimer();
+});
+
+test("legacy Chi triples settle as one-point Peng while pairs remain free and declared kans remain concealed", () => {
+  const room = fixture();
+  const player = room.state.players.get("B") as PlayerState;
+  const copies = (type: Card["type"], n: number) => Array.from({ length: n }, (_, i) => card(type + i, "red", type));
+  player.declaredKongs = 1;
+  room.playerHands.set("B", copies("pao", 3));
+  room.ops.pushExposedGroup("B", copies("ju", 2), false, "chi");
+  assert.equal(calculateVisibleGroupScore(player), 0);
+  room.ops.pushExposedGroup("B", copies("ma", 3), false, "chi");
+  assert.equal(calculateVisibleGroupScore(player), 1);
+  const winner = room.buildRoundResultPlayers("B", [])[1];
+  assert.deepEqual(winner.exposedGroupKinds, ["chi", "peng"]);
+  assert.deepEqual(winner.resolvedHandGroups.map((group: { key: string }) => group.key), ["Triplet"]);
+  assert.equal(winner.totalScore, (3 + 1 + 3) * 3);
+  const peng = winner.scoreBreakdown.find((line: { key: string }) => line.key.startsWith("HuWin:Peng:"));
+  assert.equal(peng.unit, 1);
+  assert.equal(peng.label, "红马碰");
+  assert.equal(peng.total, 3);
+  const draw = room.buildRoundResultPlayers(null, [])[1];
+  assert.equal(draw.totalScore, 3 * 3, "only the concealed kan participates in mutual payments");
+  assert.deepEqual([...player.exposedGroupKinds], ["chi", "chi"], "scoring does not mutate the source snapshot");
+  player.exposedGroupKinds.clear();
+  assert.equal(calculateVisibleGroupScore(player), 1);
+  assert.deepEqual(room.buildRoundResultPlayers("B", [])[1].exposedGroupKinds, ["", "peng"]);
 });

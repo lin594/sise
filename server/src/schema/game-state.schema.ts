@@ -40,6 +40,7 @@ export class PlayerState extends Schema {
   @type([CardSchema]) fishArea = new ArraySchema<CardSchema>();
   // Public confirmation identifier scoped to this occupancy, independent of credentials.
   @type("string") occupancyId: string = "";
+  @type("boolean") settlementAccepted: boolean = false;
 }
 
 export class GameState extends Schema {
@@ -82,4 +83,5 @@ export class GameState extends Schema {
   @type("number") presentationUntil: number = 0;
   @type(CardSchema) responseCard: CardSchema = new CardSchema();
   @type(CardSchema) dealerCard: CardSchema = new CardSchema();
+  @type("number") matchReplayEndsAt: number = 0;
 }

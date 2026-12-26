@@ -21,6 +21,9 @@ function readDisplayPreferences(): GameDisplayPreferences {
       const parsed = JSON.parse(stored) as Partial<GameDisplayPreferences>;
       return {
         seniorMode: parsed.seniorMode === true,
+        showListening: parsed.showListening !== false,
+        doubleClickDiscard: parsed.doubleClickDiscard === true,
+        seniorDoubleClickDiscard: parsed.seniorDoubleClickDiscard === true,
         skin: normalizeSkin(parsed.skin),
         tableLayout: normalizeTableLayout(parsed.tableLayout),
         handLayout: parsed.handLayout === "single" || parsed.handLayout === "paged" ? parsed.handLayout : "adaptive",
@@ -42,6 +45,9 @@ function readDisplayPreferences(): GameDisplayPreferences {
   const legacyMode = readStoredValue(LEGACY_TABLE_CARD_MODE_KEY);
   return {
     seniorMode: false,
+    showListening: true,
+    doubleClickDiscard: false,
+    seniorDoubleClickDiscard: false,
     skin: normalizeSkin(null),
     tableLayout: normalizeTableLayout(null),
     handLayout: "adaptive",

@@ -1,8 +1,7 @@
 import { buildVisibleRemainingByFace, findCurrentListeningWaits, findListeningDiscards, type ListeningHints } from "../rooms/flow/listening-hints.js";
-import { countHiddenKans } from "../rules/declared-kans.js";
 import type { ActionType, Card } from "../rules/types.js";
 import { GameState, PlayerState, CardSchema } from "../schema/game-state.schema.js";
-import { buildChiCandidates, buildKaiCandidates, buildPengCandidates } from "../rooms/flow/action-candidates.js";
+import { buildChiCandidates } from "../rooms/flow/action-candidates.js";
 import { tryExecuteChi } from "../rooms/flow/actions/chi.js";
 import { tryExecuteKai } from "../rooms/flow/actions/kai.js";
 import { tryExecutePeng } from "../rooms/flow/actions/peng.js";
@@ -236,6 +235,7 @@ export class OfflinePracticeSession {
     this.state.presentationUntil = 0;
     this.state.tableTransitionsJson = "[]";
     this.state.phase = "declaring";
+    this.ops.clearResponseCard();
     this.state.responseEndsAt = 0;
     this.state.declareEndsAt = 0;
     this.state.publicDiscardPile.clear();
@@ -324,7 +324,7 @@ export class OfflinePracticeSession {
       }
       // Resolve on the next automatic unit, after this submission is painted.
     } else if (request.action === "chi") {
-      this.executeEat(HUMAN_ID, request.candidateId);
+      if (!this.executeEat(HUMAN_ID, request.candidateId)) return false;
     } else if (request.action === "pass" && this.state.responsePhase === "local_upper") {
       this.executeGrab(HUMAN_ID);
     } else if (request.action === "pass" && this.state.responsePhase === "local_draw") {
@@ -400,10 +400,11 @@ export class OfflinePracticeSession {
       strength: this.strength,
       random: this.random,
     });
-    if (choice.action === "chi") this.executeEat(ownerId, choice.candidateId);
-    else if (this.state.responsePhase === "local_upper") this.executeGrab(ownerId);
-    else if (this.gameSession.rules.isDiscardRestricted(pending.card)) this.retainPendingSpecial(ownerId);
-    else this.executePassToNext(ownerId);
+    if (choice.action !== "chi" || !this.executeEat(ownerId, choice.candidateId)) {
+      if (this.state.responsePhase === "local_upper") this.executeGrab(ownerId);
+      else if (this.gameSession.rules.isDiscardRestricted(pending.card)) this.retainPendingSpecial(ownerId);
+      else this.executePassToNext(ownerId);
+    }
     this.touch();
     return true;
   }
@@ -733,7 +734,7 @@ export class OfflinePracticeSession {
 
   private executeResponseWinner(winnerId: string, choice: { action: ActionType; candidateId?: string }): void {
     const pending = this.pendingResponse;
-    if (!pending) return;
+    if (!pending || this.awaitingDiscardOwnerId || this.state.responsePhase !== "collective") return;
     const consumePendingDiscard = () => {
       if (pending.card.source === "upper") {
         this.ops.consumePendingDiscard(this.state.pollOriginPlayerId || pending.ownerId, pending.card);
@@ -750,7 +751,6 @@ export class OfflinePracticeSession {
         const ok = tryExecuteKai(operationDeps, id, response, candidateId);
         if (ok) {
           this.recordMeld(id, response, before, "KAI");
-          consumePendingDiscard();
           const player = this.state.players.get(id);
           if (player) player.declaredKongs = Math.max(0, player.declaredKongs - 1);
         }
@@ -760,21 +760,24 @@ export class OfflinePracticeSession {
         const before = [...(this.playerHands.get(id) ?? [])];
         const ok = Boolean(candidateId && this.preservesDeclaredKongsAfterAction(id, "peng", response, candidateId) &&
           tryExecutePeng(operationDeps, id, response, candidateId));
-        if (ok) { this.recordMeld(id, response, before, "PENG"); consumePendingDiscard(); }
+        if (ok) this.recordMeld(id, response, before, "PENG");
         return ok;
       },
       executeChiOperation: (id, response, candidateId) => {
         const before = [...(this.playerHands.get(id) ?? [])];
         const ok = Boolean(candidateId && this.preservesDeclaredKongsAfterAction(id, "chi", response, candidateId) &&
           tryExecuteChi(operationDeps, id, response, candidateId).ok);
-        if (ok) { this.recordMeld(id, response, before, "CHI"); consumePendingDiscard(); }
+        if (ok) this.recordMeld(id, response, before, "CHI");
         return ok;
       },
       isEatResponder: (owner, responder) => getNextPlayerId(this.playerOrder, owner) === responder,
       getNextPlayerId: (id) => getNextPlayerId(this.playerOrder, id),
       setLastAction: (value) => { this.state.lastAction = value; },
       startTurn: (id, tag) => this.startTurn(id, tag),
-      enterDiscardStage: (id, tag) => this.enterDiscardStage(id, tag),
+      enterDiscardStage: (id, tag) => {
+        consumePendingDiscard();
+        this.enterDiscardStage(id, tag);
+      },
       enterNoResponsePath: () => this.enterOwnerLocalAfterNoResponse(pending.ownerId),
       endRound: (lastAction, id, groups) => {
         consumePendingDiscard();
@@ -837,14 +840,16 @@ export class OfflinePracticeSession {
     this.ops.setResponseCard(pending.card, "upper");
     this.state.lastAction = `${ownerId} PASS`;
     this.recordTransition("flow", [{ card: pending.card, from: { zone: "center" }, to: { zone: "flow", playerId: ownerId } }], `${ownerId} PASS`);
-    this.applyDeferredHumanChiIfReady(pending.collectives.get(HUMAN_ID)?.candidateId);
+    this.applyDeferredHumanChiIfReady(pending.collectives.get(HUMAN_ID));
   }
 
   private applyDeferredHumanChiIfReady(
-    candidateId = this.pendingResponse?.collectives.get(HUMAN_ID)?.candidateId,
+    choice = this.pendingResponse?.collectives.get(HUMAN_ID),
   ): void {
-    if (this.pendingResponse?.ownerId !== HUMAN_ID || !candidateId) return;
-    this.deferredHumanChi = { cardId: this.pendingResponse.card.id, candidateId };
+    // Only the pass carrying a Chi reservation is an intent. Failed collective
+    // claims may also have a candidate ID and must never be replayed as Chi.
+    if (this.pendingResponse?.ownerId !== HUMAN_ID || choice?.action !== "pass" || !choice.candidateId) return;
+    this.deferredHumanChi = { cardId: this.pendingResponse.card.id, candidateId: choice.candidateId };
   }
 
   private retainPendingSpecial(ownerId: string): void {
@@ -879,35 +884,36 @@ export class OfflinePracticeSession {
   }
 
   private enterDiscardStage(ownerId: string, tag: string): void {
-    const hand = this.playerHands.get(ownerId) ?? [];
-    if (this.gameSession.rules.enforceDeclaredKans && !hand.some((card) => this.ops.canDiscardCard(ownerId, card.id)) &&
-        countHiddenKans(hand) >= (this.state.players.get(ownerId)?.declaredKongs ?? 0) && this.gameSession.rules.explainHand(hand).valid) {
-      this.endRound(`${ownerId} HU`, ownerId, []);
-      return;
-    }
     this.gameSession.enterDiscardStage({
-      playerHand: hand,
-      declareNoDiscardWin: (id) => this.endRound(`${id} HU`, id, []),
+      playerHand: this.playerHands.get(ownerId) ?? [],
+      canDiscardCard: (cardId) => this.ops.canDiscardCard(ownerId, cardId),
+      declareNoDiscardWin: (id) => this.finishWithoutDiscard(id),
       createPendingResponse: ({ ownerId: id, card, source }) => createPendingResponse(id, card, source),
       setPendingResponse: (value) => { this.pendingResponse = value; },
       setAwaitingDiscardOwner: (id) => { this.awaitingDiscardOwnerId = id; },
       resetCollectivePolling: () => undefined,
       applyEnterDiscardStageState: (id, value) => applyEnterDiscardStageState(this.state, id, value),
-      clearResponseCard: () => { this.state.responseCard = new CardSchema(); },
+      clearResponseCard: () => this.ops.clearResponseCard(),
       syncAllPrivateHands: () => undefined,
       tickBots: () => undefined,
     }, ownerId, tag);
   }
 
+  private finishWithoutDiscard(ownerId: string): void {
+    const hand = this.playerHands.get(ownerId) ?? [];
+    const quota = this.state.players.get(ownerId)?.declaredKongs ?? 0;
+    if (this.gameSession.canWinWithoutDiscard(hand, quota)) this.endRound(`${ownerId} HU`, ownerId, []);
+    else this.endRound(`${ownerId} DRAW_NO_DISCARD`);
+  }
+
   private discardFor(ownerId: string, cardId?: string): void {
-    const card = cardId ? this.ops.discardCardById(ownerId, cardId) : this.ops.pickDiscardCard(ownerId);
-    if (!card) {
-      this.endRound(`${ownerId} HU`, ownerId, []);
-      return;
-    }
-    this.awaitingDiscardOwnerId = null;
-    this.ops.pushDiscard(ownerId, card);
-    this.beginCollectiveFromDiscard(ownerId, card);
+    this.gameSession.discardFromAndCollective({
+      pickDiscardCard: (id) => (cardId ? this.ops.discardCardById(id, cardId) : null) ?? this.ops.pickDiscardCard(id),
+      pushDiscard: (id, card) => this.ops.pushDiscard(id, card),
+      beginCollectiveFromDiscard: (id, card) => this.beginCollectiveFromDiscard(id, card),
+      clearAwaitingDiscardOwner: () => { this.awaitingDiscardOwnerId = null; },
+      declareNoDiscardWin: (id) => this.finishWithoutDiscard(id),
+    }, ownerId);
   }
 
   private beginCollectiveFromDiscard(ownerId: string, discard: Card): void {
@@ -929,17 +935,14 @@ export class OfflinePracticeSession {
     pendingCard: Card,
     candidateId?: string,
   ): boolean {
-    const declaredKongs = this.state.players.get(seatId)?.declaredKongs ?? 0;
-    const hand = this.ops.getHandWithoutPending(seatId, pendingCard);
-    const candidates = action === "kai"
-      ? buildKaiCandidates(hand, pendingCard, this.ops.getWildcardPoolCards(seatId))
-      : action === "peng"
-        ? buildPengCandidates(hand, pendingCard)
-        : buildChiCandidates(hand, pendingCard, this.ops.getWildcardPoolCards(seatId));
-    const picked = candidates.find((item) => item.candidate.id === candidateId);
-    if (!picked) return false;
-    const nextHand = hand.filter((card) => !new Set(picked.plan.handCards.map((item) => item.id)).has(card.id));
-    return countHiddenKans(nextHand) >= Math.max(0, declaredKongs - (action === "kai" ? 1 : 0));
+    return this.gameSession.canCompleteMeld(
+      this.ops.getHandWithoutPending(seatId, pendingCard),
+      pendingCard,
+      this.ops.getWildcardPoolCards(seatId),
+      this.state.players.get(seatId)?.declaredKongs ?? 0,
+      action,
+      candidateId,
+    );
   }
 
   private buildBotVisibleCards(): Card[] {

@@ -55,8 +55,7 @@ export function tryExecuteChi(
 interface ActionDeps {
   isEatResponder: (ownerId: SeatId, responderId: SeatId) => boolean;
   executeChiOperation: (seatId: SeatId, pendingCard: Card, candidateId?: string) => boolean;
-  getNextPlayerId: (playerId: SeatId) => SeatId;
-  startTurn: (ownerId: SeatId, tag: string) => void;
+  enterNoResponsePath: () => void;
   enterDiscardStage: (ownerId: SeatId, tag: string) => void;
 }
 
@@ -68,7 +67,7 @@ interface PendingLike {
 /**
  * 作用：执行 collective 胜出后的吃动作流程。
  * 关键输入/输出：输入 pending 与胜者，输出无返回值。
- * 副作用：成功进入弃牌阶段；失败回退到下家 `TURN_DRAW`。
+ * 副作用：成功进入弃牌阶段；失败按原牌无人响应处理。
  */
 export function executeChiAction(
   deps: ActionDeps,
@@ -77,16 +76,14 @@ export function executeChiAction(
   candidateId?: string,
 ): void {
   const response = pending.card;
-  // 失败回退路径：不是合法吃牌位时不阻塞流程，直接交给下家开新回合。
+  // 失败回退路径：不是合法吃牌位时不阻塞流程，保留原牌。
   if (!deps.isEatResponder(pending.ownerId, winnerId)) {
-    const nextId = deps.getNextPlayerId(pending.ownerId);
-    deps.startTurn(nextId, "TURN_DRAW");
+    deps.enterNoResponsePath();
     return;
   }
-  // 失败回退路径：规则执行失败同样转下家，避免房间卡死。
+  // 失败回退路径：原牌仍须经过本地处理。
   if (!deps.executeChiOperation(winnerId, response, candidateId)) {
-    const nextId = deps.getNextPlayerId(pending.ownerId);
-    deps.startTurn(nextId, "TURN_DRAW");
+    deps.enterNoResponsePath();
     return;
   }
   deps.enterDiscardStage(winnerId, "CHI");

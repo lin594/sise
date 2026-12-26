@@ -1,12 +1,12 @@
 {
   "schemaVersion": 2,
   "redisSchemaVersion": 1,
-  "serverSourceTree": "83ae590efad4f4fcd215ef5bfae6c2691d437624",
+  "serverSourceTree": "6740d88758b8c4a0d0e35050eb363eb2cf5d959f",
   "testedSourceSHAs": [
-    "679804b89dcdcf27e630c7e2e2da1fc41fbc5b79"
+    "a1cb1d58420b2ab715f10d700b54ad0f4d1c9a33"
   ],
   "testedImageIDs": [
-    "sha256:495855cca60f4ccf48e0c03921bd9cb4830c3d88a40f48340c64ec37916c6368"
+    "sha256:0cdd6e7afe18eb1a56fcf1bba48d45b5c0d5c1d1bc5479d0de597f7b3933a717"
   ],
-  "evidence": "docs/validation/tutorial-learning-paths/recovery.md"
+  "evidence": "docs/validation/recovery-6740d88758b8.md"
 }

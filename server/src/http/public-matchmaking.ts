@@ -5,5 +5,6 @@ export function isPublicMatchmakingAllowed(method: string, options: unknown): bo
   if (!options || typeof options !== "object" || Array.isArray(options)) return false;
   const input = options as Record<string, unknown>;
   return input.roomMode === "match" && input.matchOpen === true &&
-    Object.keys(input).every(key => ["roomMode", "matchOpen", "name", "playerToken", "profileToken", "analyticsVisitId"].includes(key));
+    (!("freshMatch" in input) || input.freshMatch === true) &&
+    Object.keys(input).every(key => ["roomMode", "matchOpen", "freshMatch", "name", "playerToken", "profileToken", "analyticsVisitId"].includes(key));
 }

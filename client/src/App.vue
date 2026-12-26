@@ -53,6 +53,15 @@
             :aria-pressed="displayPreferences.seniorMode"
             @click="displayPreferences.seniorMode = !displayPreferences.seniorMode"
           >长辈版<span v-if="displayPreferences.seniorMode" aria-hidden="true"> ✓</span></button>
+          <button
+            v-if="isPlaying"
+            type="button"
+            class="hand-grouping"
+            data-testid="toggle-hand-grouping"
+            :aria-pressed="groupHand"
+            :aria-label="groupHand ? '理牌，当前按牌组，切回花色' : '理牌，当前按花色，切换为牌组'"
+            @click="groupHand = !groupHand"
+          >{{ groupHand ? "花色" : "理牌" }}</button>
           <span v-if="showGameTools" class="compact-game-slogan">象棋魂 · 麻将韵 · 纸牌趣</span>
         </div>
         <p v-if="!showGameTools" class="top-slogan">象棋魂·麻将韵·纸牌趣——四色牌，一局见真章！</p>
@@ -301,7 +310,10 @@
         :viewport-transformed="isRotatedPhonePortrait || hasViewportHinge"
         :viewport-transform-key="`${viewportWidth}x${viewportHeight}:${viewportLeft},${viewportTop}:${isRotatedPhonePortrait ? 'rotated' : 'native'}`"
         :quick-phrase="quickPhrase"
-        @discard-card="sendDiscardCard"
+        :show-listening="displayPreferences.showListening"
+        :group-hand="groupHand"
+        :double-click-discard="displayPreferences.seniorMode ? displayPreferences.seniorDoubleClickDiscard : displayPreferences.doubleClickDiscard"
+        :send-discard="sendDiscardCard"
         @submit-action="onPanelSubmit"
       >
         <template #guidance="decision">
@@ -557,15 +569,33 @@
           </template>
           <template v-else-if="state?.roomMode === 'match'">
             <button
+              v-if="matchReplaySecondsLeft"
               class="primary"
               type="button"
+              data-testid="quick-continue"
+              :disabled="!settlementReady || !connected || Boolean(quickExitPending) || settlementAcceptPending || mySettlementAccepted"
+              @click="requestSettlementAccept"
+            >{{ mySettlementAccepted ? "已选择同桌继续" : settlementAcceptPending ? "正在确认…" : "同桌继续" }}</button>
+            <button
+              :class="matchReplaySecondsLeft ? 'ghost' : 'primary'"
+              type="button"
               data-testid="quick-rematch"
-              :disabled="!settlementReady || quickRematchPending"
+              :disabled="!settlementReady || Boolean(quickExitPending)"
               @click="rematchQuickTable"
             >
-              {{ quickRematchPending ? "正在重新配桌…" : "重新配桌" }}
+              {{ quickExitPending === "rematch" ? "正在换桌…" : "换桌重配" }}
             </button>
-            <p class="host-actions-hint">只为你寻找下一桌，不会让其他牌友离开当前结算。</p>
+            <button
+              class="ghost"
+              type="button"
+              data-testid="quick-return-to-modes"
+              :disabled="!settlementReady || Boolean(quickExitPending)"
+              @click="returnQuickMatchToModes"
+            >返回玩法选择</button>
+            <p v-if="matchReplaySecondsLeft" class="host-actions-hint settlement-choice-note" data-testid="quick-replay-status">
+              <span aria-live="polite">{{ matchReplayCount ? `已有 ${matchReplayCount} 位选择继续` : "想和这桌牌友继续？" }}</span>
+              · {{ matchReplaySecondsLeft }} 秒后截止
+            </p>
           </template>
           <template v-else-if="state?.roomMode === 'practice'">
             <button
@@ -630,11 +660,24 @@
               aria-live="polite"
             >整桌请求已发送，请稍候</p>
           </template>
-          <p v-else class="host-actions-hint" data-testid="settlement-waiting-host" role="status">等待房主开始同桌下一局</p>
+          <template v-else>
+            <button
+              v-if="!mySettlementAccepted"
+              type="button"
+              class="primary"
+              data-testid="settlement-mark-read"
+              :disabled="!settlementReady || !connected || settlementAcceptPending"
+              @click="requestSettlementAccept"
+            >{{ settlementAcceptPending ? "正在确认…" : "我看完了" }}</button>
+            <p class="host-actions-hint" data-testid="settlement-waiting-host" role="status">{{ mySettlementAccepted ? "已看完 · 等待房主开局" : "等待房主开始同桌下一局" }}</p>
+          </template>
           <div v-if="state?.roomMode === 'friends'" class="settlement-friend-tools">
             <button class="ghost" type="button" data-testid="settlement-invite" :disabled="inviteActionPending !== null" @click="shareInviteLink()">邀请牌友</button>
             <button class="ghost" type="button" data-testid="settlement-exit" @click="gameToolsRef?.requestExit()">离开房间</button>
-            <small>新牌友需等房主返回大厅后选座。</small>
+            <small>
+              <span v-if="settlementReady" data-testid="friend-settlement-progress" role="status">已看完 {{ settlementReadCount }}/{{ players.length }} · </span>
+              新牌友需等房主返回大厅后选座
+            </small>
           </div>
         </div>
       </div>
@@ -659,7 +702,7 @@
       >
         <div class="table-return-symbol next-round" aria-hidden="true">续</div>
         <h2 id="next-round-title">现在开始下一局？</h2>
-        <p id="next-round-description">其他牌友会立即离开本局结算并进入下一局。请先确认大家都已经看完分数。</p>
+        <p id="next-round-description">{{ friendsStillReading.map((player) => player.name).join("、") }}{{ friendsStillReading.length ? "还在看结算。" : "" }}其他牌友会立即离开本局结算并进入下一局。</p>
         <div class="table-return-actions">
           <button ref="nextRoundCancelRef" type="button" data-testid="cancel-next-round" @click="cancelNextRound">继续看结算</button>
           <button class="primary" type="button" data-testid="confirm-next-round" @click="confirmNextRound">确认开始下一局</button>
@@ -879,6 +922,7 @@ const {
   declareKongs,
   startGame,
   nextRound,
+  acceptSettlement,
   returnLobby,
   dissolveRoom,
   setScoringMode,
@@ -1247,6 +1291,8 @@ const {
   viewportLeft,
   viewportTop,
 } = useResponsiveViewport(viewportGeometryBusy);
+const groupHand = ref(false);
+watch(isPlaying, playing => { if (!playing) groupHand.value = false; });
 const { displayPreferences, showCardColorAssist } = useDisplayPreferences();
 const resolvedTableLayout = ref(resolveTableLayout(displayPreferences.value.tableLayout, effectiveWidth.value, effectiveHeight.value));
 watch(() => [displayPreferences.value.tableLayout, effectiveWidth.value, effectiveHeight.value] as const, ([layout, width, height], _, onCleanup) => {
@@ -1320,7 +1366,13 @@ const {
   returnLobbyDialogRef,
   returnLobbyCancelRef,
   settlementTransitionPending,
-  quickRematchPending,
+  quickExitPending,
+  mySettlementAccepted,
+  friendsStillReading,
+  settlementReadCount,
+  settlementAcceptPending,
+  matchReplayCount,
+  matchReplaySecondsLeft,
   endPanelTitle,
   derivedWinnerId,
   participantDisplayName,
@@ -1348,7 +1400,9 @@ const {
   showEndPanel,
   clearSettlementTransitionPending,
   requestNextRound,
+  requestSettlementAccept,
   rematchQuickTable,
+  returnQuickMatchToModes,
   returnPracticeToModeSelection,
   cancelNextRound,
   confirmNextRound,
@@ -1357,7 +1411,7 @@ const {
   cancelReturnLobby,
   confirmReturnLobby,
   trapReturnLobbyFocus
-} = useSettlement({ state, huResult, roundResult, players, mySeatId, activeRoomId, nextRound, returnLobby, connect, leaveRoom, joinError, isEnded, isHost, resolvedOwnCardMode: settlementOwnCardMode, resolvedTableCardMode: settlementTableCardMode, entryName, globalError, enteredFrontLobby, handleLeaveRoom: () => handleLeaveRoom(), generateRandomNickname, cardLabel });
+} = useSettlement({ state, huResult, roundResult, players, mySeatId, activeRoomId, nextRound, acceptSettlement, returnLobby, connect, connected, leaveRoom, joinError, matchClockSync, isEnded, isHost, resolvedOwnCardMode: settlementOwnCardMode, resolvedTableCardMode: settlementTableCardMode, entryName, globalError, enteredFrontLobby, handleLeaveRoom: () => handleLeaveRoom(), generateRandomNickname, cardLabel });
 const showPracticeIntroSettlement = ref(false);
 watch([settlementReady, () => tutorial.value?.step, () => Boolean(mySettlementPlayer.value)], ([ready, lessonStep, participant]) => {
   showPracticeIntroSettlement.value = false;
@@ -1879,7 +1933,7 @@ function onPanelSubmit(request: ActionRequest) {
       roundKey: getRoundKey(state.value?.roomId, state.value?.completedRounds, state.value?.phase),
       targetCardId,
       targetSource,
-      responseOwnerId: String(state.value?.pollOriginPlayerId ?? state.value?.currentPlayerId ?? ""),
+      responseOwnerId: String(state.value?.pollOriginPlayerId || state.value?.currentPlayerId || ""),
       collectiveDecisionKey: decisionTimer.value.decisionKey,
     };
     if (action === "chi") {
@@ -1983,7 +2037,8 @@ function submitDeferredGrabIfReady() {
   const phase = String(state.value?.responsePhase ?? "");
   const card = state.value?.responseCard;
   const decisionKey = decisionTimer.value.decisionKey;
-  if (getRoundKey(state.value?.roomId, state.value?.completedRounds, state.value?.phase) !== intent.roundKey ||
+  if ((actionFeedback.value?.status === "rejected" && actionFeedback.value.decisionKey === intent.collectiveDecisionKey) ||
+      getRoundKey(state.value?.roomId, state.value?.completedRounds, state.value?.phase) !== intent.roundKey ||
       card?.id !== intent.targetCardId ||
       /(?:^|\s)(?:HU|KAI|PENG|CHI)(?:\s|$)/.test(String(state.value?.lastAction ?? "")) ||
       phase === "collective" && (card?.source !== intent.targetSource ||
@@ -2047,7 +2102,7 @@ watch(
 
 watch(
   () => `${connectionState.value}|${actionFeedback.value?.decisionKey ?? ""}|${actionFeedback.value?.status ?? ""}`,
-  () => submitDeferredChiIfReady(),
+  () => { submitDeferredGrabIfReady(); submitDeferredChiIfReady(); },
 );
 
 watch(
@@ -2109,6 +2164,10 @@ watch(showModeLobby, visible => { if (visible) trackProductEvent("lobby_view", {
 watch(() => connected.value && privateHandSynchronized.value && (canAct.value || canDiscard.value || (state.value?.phase === "declaring" && !openingDealActive.value && !tablePresentationActive.value && !mePlayer.value?.declaredReady)), ready => { if (ready) readyProductMode(); });
 watch(connected, (isConnected) => {
   if (!isConnected) {
+    if (state.value?.phase === "playing" && (pendingDeferredChiIntent.value || pendingDeferredGrab.value)) {
+      const action = pendingDeferredChiIntent.value ? "吃" : "抓";
+      showGlobalNotice(`网络波动，刚才预选的${action}已取消，恢复后请重新确认`);
+    }
     pendingDeferredChiIntent.value = null;
     pendingDeferredGrab.value = null;
     if (roundStartPending.value) {
@@ -2423,6 +2482,17 @@ watch(
   font-weight: 750;
 }
 
+/* In-game notices must not create another grid row and move the cards. */
+.table-active .global-notice {
+  position: absolute;
+  top: calc(var(--safe-top) + var(--game-header-height) + 0.5rem);
+  z-index: 108;
+  justify-self: center;
+  max-width: calc(100% - 1rem);
+  font-size: 14px;
+  pointer-events: none;
+}
+
 .reset-btn {
   margin-left: 0.25rem;
   font-family: inherit;
@@ -2508,11 +2578,13 @@ watch(
 
 .senior-voice-offer {
   position: absolute;
+  /* The first row of the fixed layout tracks the actual header, including
+     when the lobby controls wrap or the whole viewport rotates. */
   grid-area: 1 / 1 / 2 / 2;
-  z-index: 1;
-  top: calc(100% + 0.35rem);
-  left: 0.35rem;
-  max-width: calc(100% - 0.7rem);
+  z-index: 120;
+  top: max(var(--safe-top), calc(100% + 0.35rem));
+  left: max(var(--safe-left), 0.35rem);
+  max-width: calc(100% - max(var(--safe-left), 0.35rem) - max(var(--safe-right), 0.35rem));
   padding: 0.55rem;
   display: flex;
   align-items: center;
@@ -2523,7 +2595,7 @@ watch(
   color: var(--ui-text, #e2e8f0);
   background: var(--ui-panel, #0f172a);
   box-shadow: 0 5px 16px rgba(var(--ui-page-rgb, 2, 6, 23), 0.4);
-  font-size: 0.875rem;
+  font-size: max(15px, 0.875rem);
   font-weight: 700;
   pointer-events: none;
 }
@@ -2543,6 +2615,28 @@ watch(
   display: flex;
   align-items: center;
   gap: 0.5rem;
+}
+
+.hand-grouping {
+  flex: none;
+  min-width: 48px;
+  height: min(44px, calc(var(--game-header-height) - 2px));
+  padding: 0 7px;
+  border-radius: 7px;
+  border: 1px solid var(--ui-border, #64748b);
+  color: var(--ui-text, #fff);
+  background: var(--ui-raised, #1e293b);
+  font: 700 16px/1.2 system-ui, sans-serif;
+  cursor: pointer;
+}
+.hand-grouping[aria-pressed="true"] { background: #ffe3a1; color: #392719; }
+.hand-grouping:focus-visible { outline: 3px solid #ffbe58; outline-offset: 1px; }
+@container (max-width: 15rem) {
+  .brand-lockup:has(.hand-grouping) { gap: 4px; }
+  .brand-lockup:has(.hand-grouping) .brand-suits { display: none; }
+}
+@container (max-width: 12rem) {
+  .brand-lockup:has(.hand-grouping) h1 { display: none; }
 }
 
 .brand-suits {
@@ -2598,6 +2692,9 @@ watch(
 .top.game-control-header.connection-alert .compact-game-slogan {
   display: none;
 }
+
+.compact-viewport .game-control-header.connection-alert .brand-suits { display: none; }
+.compact-viewport .game-control-header.connection-alert .brand-lockup { gap: 3px; }
 
 @container (max-width: 16rem) {
   .compact-game-slogan {
@@ -3575,6 +3672,10 @@ html[data-skin="puxian-house"] .layout .hu-panel :is(.score-total, .round-overvi
   color: var(--ui-muted, #475569);
   font-size: 0.82rem;
   line-height: 1.45;
+}
+
+.settlement-choice-note {
+  flex-basis: 100%;
 }
 
 .hu-panel > .end-actions {
