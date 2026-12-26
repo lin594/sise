@@ -40,6 +40,7 @@ export interface GameDisplayPreferences {
   seniorMode: boolean;
   doubleClickDiscard: boolean;
   seniorDoubleClickDiscard: boolean;
+  showListening: boolean;
   skin: SkinId;
   tableLayout: TableLayoutId;
   handLayout: "adaptive" | "single" | "paged";
