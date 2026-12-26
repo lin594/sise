@@ -2341,6 +2341,7 @@ function isDiscardProtectedCard(card: Card): boolean {
 
 function canExplainDiscardProtection(card: Card): boolean {
   return props.state?.phase === "playing" && !handPresentationBusy.value &&
+    !selfPlayer.value?.isBot && !selfPlayer.value?.isAutoPlay &&
     !chiSelectionDraftActive.value && isDiscardProtectedCard(card);
 }
 
