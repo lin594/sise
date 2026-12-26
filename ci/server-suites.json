@@ -30,6 +30,7 @@
         "server/src/tests/rooms/auto-play.test.ts",
         "server/src/tests/rooms/bot-full-game.test.ts",
         "server/src/tests/rooms/central-draw.test.ts",
+        "server/src/tests/rooms/collective-liveness.test.ts",
         "server/src/tests/rooms/cumulative-scoring.test.ts",
         "server/src/tests/rooms/declared-kans.test.ts",
         "server/src/tests/rooms/game-loop.test.ts",

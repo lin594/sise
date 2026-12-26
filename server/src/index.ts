@@ -103,7 +103,7 @@ const guestProfileLimit = createRateLimitMiddleware({
 
 gameServer
   .define("four-color", FourColorGameRoom)
-  .filterBy(["roomMode", "matchOpen"])
+  .filterBy(["roomMode", "matchOpen", "freshMatch"])
   .sortBy({ clients: -1 });
 if (shouldEnableMonitor(runtimeEnv, process.env.ENABLE_MONITOR)) {
   app.use("/colyseus", monitor());

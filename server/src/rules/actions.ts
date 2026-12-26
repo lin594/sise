@@ -228,30 +228,15 @@ function chiRequirements(response: Card): Array<{ kind: ChiPlan["kind"]; needs: 
   return list;
 }
 
-function buildPairConsumePlans(response: Card, hand: Card[]): ConsumePlan[] {
-  const exactMatches = hand.filter((card) => card.color === response.color && card.type === response.type);
-  if (exactMatches.length === 0) {
-    return [];
-  }
-  // 当手里已有两张同目标牌时，pair 响应按“三张组合”执行，避免降级为两张对子。
-  const pickCount = exactMatches.length >= 2 ? 2 : 1;
-  return combinations(exactMatches, pickCount).map((handCards) => ({
-    handCards,
-    poolCards: [],
-    wildcardFromHand: [],
-    wildcardFromPool: [],
-  }));
-}
-
 export function getChiPlans(hand: Card[], response: Card, _wildcardPool: Card[] = []): ChiPlan[] {
   const plans: ChiPlan[] = [];
   const seen = new Set<string>();
 
   for (const item of chiRequirements(response)) {
-    const consumePlans =
-      item.kind === "pair"
-        ? buildPairConsumePlans(response, hand)
-        : buildConsumePlans(item.needs, hand);
+    // A pair uses one matching card. Two matching cards plus the response
+    // must go through Peng priority, never a deferred or local Chi.
+    if (item.kind === "pair" && countMatching(hand, response) !== 1) continue;
+    const consumePlans = buildConsumePlans(item.needs, hand);
     for (const consume of consumePlans) {
       const fp = [
         item.kind,

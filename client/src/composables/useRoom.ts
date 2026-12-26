@@ -1,4 +1,5 @@
 import { productVisitId, setOfflinePracticeAnalyticsDisabled } from "@/utils/productAnalytics";
+import { usePracticeStorage } from "@/utils/practiceStorage";
 import { OfflinePracticeSession } from "@game-core/offline-practice-session";
 import { isTutorialStep, isTutorialTrack, type TutorialView } from "@game-core/tutorial";
 import { sessionAudioMuted } from "@/composables/sessionAudio";
@@ -42,6 +43,9 @@ const HTTP_URL = BACKEND_HTTP_URL;
 const MAX_RECONNECT_DELAY_MS = 15000;
 const RESTORED_NOTICE_MS = 6000;
 const ACTION_RECEIPT_WAIT_MS = 2500;
+const ACTION_SLOW_MS = 1200;
+const ACTION_PROBE_TIMEOUT_MS = 2000;
+const ACTION_STATE_WAIT_MS = 4000;
 const ACTION_REJECTED_VISIBLE_MS = 3600;
 const CONNECTION_PROBE_INTERVAL_MS = 4000;
 const CONNECTION_PROBE_TIMEOUT_MS = 7000;
@@ -51,6 +55,7 @@ const QUICK_PHRASE_MUTE_KEY = "sise_quick_phrase_muted";
 const QUICK_PHRASE_PRIMER_URL =
   "data:audio/wav;base64,UklGRiUAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQEAAACA";
 const QUICK_PHRASES_BY_ID = new Map(quickPhrases.map((phrase) => [phrase.id, phrase]));
+const MATCH_REPLAY_CLOSED = 4111;
 
 const TERMINAL_ROOM_CLOSE_MESSAGES: Readonly<Record<number, string>> = {
   4100: "原座位已经失效，或牌局已不再接受加入。系统已停止自动恢复。",
@@ -91,6 +96,7 @@ type ConnectOptions = {
   reconnecting?: boolean;
   preserveState?: boolean;
   matchmaking?: boolean;
+  freshMatch?: true;
   exposeRoomIdInUrl?: boolean;
 };
 
@@ -255,6 +261,7 @@ function normalizePlayer(raw: any): PlayerState {
     declaredReady: Boolean(raw?.declaredReady),
     lobbyReady: Boolean(raw?.lobbyReady),
     occupancyId: typeof raw?.occupancyId === "string" ? raw.occupancyId : undefined,
+    settlementAccepted: Boolean(raw?.settlementAccepted),
     isBot: Boolean(raw?.isBot),
     isAutoPlay: Boolean(raw?.isAutoPlay),
     isConfiguredBot: Boolean(raw?.isConfiguredBot),
@@ -312,6 +319,7 @@ function normalizeSnapshot(next: unknown): RoomStateSnapshot {
     completedRounds: Math.max(0, Number(rawState?.completedRounds ?? 0)),
     phase: String(rawState?.phase ?? ""),
     matchStartsAt: Math.max(0, Number(rawState?.matchStartsAt ?? 0)),
+    matchReplayEndsAt: Math.max(0, Number(rawState?.matchReplayEndsAt ?? 0)),
     hostPlayerId: String(rawState?.hostPlayerId ?? ""),
     dealerId: String(rawState?.dealerId ?? ""),
     dealerPickerId: String(rawState?.dealerPickerId ?? ""),
@@ -455,6 +463,13 @@ function actionCardLabel(action: string, snapshot?: RoomStateSnapshot): string {
     return "";
   }
   const { actionKey } = parseActionDescriptor(action);
+  // A completed meld has already cleared both response targets. Only the
+  // incoming public card of this exact event belongs in the history entry.
+  const latest = snapshot.tableTransitions?.at(-1);
+  if (latest?.kind === "meld" && latest.action === action) {
+    const incoming = latest.moves.find(move => move.from.zone === "center" || move.from.zone === "flow");
+    if (incoming) return getCardAccessibleText(incoming.card);
+  }
   const card = ["DEALER", "DEALER_PICK", "DEALER_CARD"].includes(actionKey)
     ? snapshot.dealerCard
     : [
@@ -640,7 +655,12 @@ export function useRoom(playerName = "Player") {
   let reconnectAttempts = 0;
   let suppressReconnect = false;
   let actionFeedbackTimer: number | null = null;
+  let slowActionTimer: number | null = null;
+  const { hasSavedPractice, practiceStrength, localPracticeStats, setPracticeStrength, restorePractice, savePractice } = usePracticeStorage();
+  const offlineProgressPersistent = ref(false);
   let offlinePractice: OfflinePracticeSession | null = null;
+  let offlineRoundId = "";
+  let savedOfflineRevision = -1;
   let offlineAutomationGeneration = 0;
   let offlineAutomationTimer: number | null = null;
   let offlineAutomationFrame: number | null = null;
@@ -661,8 +681,25 @@ export function useRoom(playerName = "Player") {
     offlineOpeningPresentation = null;
   }
 
+  function persistOfflinePractice(resumeOnLoad: boolean, replace = false): void {
+    if (!offlinePractice) return;
+    if (resumeOnLoad && !replace && savedOfflineRevision === offlinePractice.state.stateRevision) return;
+    offlineProgressPersistent.value = savePractice(offlineRoundId, offlinePractice, resumeOnLoad, replace);
+    savedOfflineRevision = offlinePractice.state.stateRevision;
+  }
+
+  function beginLocalPracticeRound(): void {
+    if (!offlinePractice) return;
+    offlineRoundId = globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random()}`;
+    offlinePractice.setStrength(practiceStrength.value);
+    offlinePractice.startRound();
+    persistOfflinePractice(true, true);
+    beginOfflineOpeningPresentation();
+  }
+
   function applyOfflinePracticeView(): void {
     if (!offlinePractice) return;
+    persistOfflinePractice(true);
     const view = offlinePractice.view();
     const stateRevision = ++offlineViewRevision;
     applySnapshot(offlineOpeningPresentation
@@ -789,7 +826,9 @@ export function useRoom(playerName = "Player") {
       offlinePractice && offlinePractice.state.presentationUntil > Date.now());
   }
 
-  function startOfflinePractice(nameOverride?: string): boolean {
+  function startOfflinePractice(nameOverride?: string, options: { onlyRecent?: boolean; restart?: boolean } = {}): boolean {
+    const saved = options.restart ? null : restorePractice(Boolean(options.onlyRecent));
+    if (options.onlyRecent && !saved) return false;
     cancelOfflineAutomation();
     offlineHiddenAt = null;
     clearOfflineOpeningPresentation();
@@ -802,8 +841,9 @@ export function useRoom(playerName = "Player") {
     offlineViewRevision = 0;
     setOfflinePracticeAnalyticsDisabled(true);
     localPlayerName.value = String(nameOverride ?? playerName).trim().slice(0, 16) || "玩家";
-    offlinePractice = new OfflinePracticeSession(localPlayerName.value);
-    offlinePractice.startRound();
+    offlinePractice = saved?.session ?? new OfflinePracticeSession(localPlayerName.value);
+    savedOfflineRevision = -1;
+    if (saved) offlineRoundId = saved.id;
     room.value = null;
     connected.value = true;
     connectionState.value = "connected";
@@ -811,12 +851,17 @@ export function useRoom(playerName = "Player") {
     mySeatId.value = offlinePractice.humanSeatId;
     activeRoomId.value = "offline-practice";
     joinError.value = "";
-    beginOfflineOpeningPresentation();
+    if (saved) applyOfflinePracticeView();
+    else beginLocalPracticeRound();
     scheduleOfflineAutomation();
     return true;
   }
 
   function clearActionFeedbackTimer(): void {
+    if (slowActionTimer !== null) {
+      window.clearTimeout(slowActionTimer);
+      slowActionTimer = null;
+    }
     if (actionFeedbackTimer !== null) {
       window.clearTimeout(actionFeedbackTimer);
       actionFeedbackTimer = null;
@@ -831,6 +876,21 @@ export function useRoom(playerName = "Player") {
   function showActionFeedback(feedback: ActionFeedback, visibleMs = 0): void {
     clearActionFeedbackTimer();
     actionFeedback.value = feedback;
+    if (feedback.status === "received") {
+      // A receipt alone must not lock the same decision indefinitely if the
+      // subsequent private snapshot was lost. Never resend the action here.
+      actionFeedbackTimer = window.setTimeout(() => {
+        actionFeedbackTimer = null;
+        if (actionFeedback.value?.status !== "received" ||
+            actionFeedback.value.decisionKey !== feedback.decisionKey) return;
+        actionFeedback.value = null;
+        if (decisionTimer.value.decisionKey === feedback.decisionKey) {
+          requestSyncState("action_received_timeout");
+          void fetchPrivateState("action_received_timeout");
+        }
+      }, ACTION_STATE_WAIT_MS);
+      return;
+    }
     if (visibleMs <= 0) {
       return;
     }
@@ -840,9 +900,7 @@ export function useRoom(playerName = "Player") {
         actionFeedback.value?.status === feedback.status &&
         actionFeedback.value.decisionKey === feedback.decisionKey
       ) {
-        actionFeedback.value = feedback.status === "received"
-          ? { ...feedback, visible: false }
-          : null;
+        actionFeedback.value = null;
       }
     }, visibleMs);
   }
@@ -854,6 +912,17 @@ export function useRoom(playerName = "Player") {
       decisionKey,
       visible: false,
     });
+    const targetRoom = room.value;
+    slowActionTimer = window.setTimeout(() => {
+      slowActionTimer = null;
+      const pending = actionFeedback.value;
+      if (!targetRoom || room.value !== targetRoom || !connected.value ||
+          pending?.status !== "pending" || pending.decisionKey !== decisionKey ||
+          decisionTimer.value.decisionKey !== decisionKey || document.visibilityState !== "visible") return;
+      // Keep both the original receipt deadline and the submission lock.
+      actionFeedback.value = { ...pending, message: "网络较慢，正在确认操作…", visible: true };
+      sendConnectionProbe(targetRoom, ACTION_PROBE_TIMEOUT_MS);
+    }, ACTION_SLOW_MS);
     actionFeedbackTimer = window.setTimeout(() => {
       actionFeedbackTimer = null;
       if (actionFeedback.value?.status !== "pending" || actionFeedback.value.decisionKey !== decisionKey) {
@@ -955,14 +1024,18 @@ export function useRoom(playerName = "Player") {
     scheduleReconnect(reason, true);
   }
 
-  function sendConnectionProbe(targetRoom: Room) {
+  function sendConnectionProbe(targetRoom: Room, timeoutMs = CONNECTION_PROBE_TIMEOUT_MS) {
     if (
       room.value !== targetRoom ||
       !connected.value ||
-      document.visibilityState !== "visible" ||
-      connectionProbeTimeout !== null
+      document.visibilityState !== "visible"
     ) {
       return;
+    }
+    if (connectionProbeTimeout !== null) {
+      if (timeoutMs === CONNECTION_PROBE_TIMEOUT_MS) return;
+      // Replace a periodic probe with a fresh nonce and the shorter action deadline.
+      clearPendingConnectionProbe();
     }
     const nonce = ++nextConnectionProbeNonce;
     pendingConnectionProbeNonce = nonce;
@@ -978,7 +1051,7 @@ export function useRoom(playerName = "Player") {
       }
       pendingConnectionProbeNonce = 0;
       failStaleConnection(targetRoom, "connection_probe_timeout");
-    }, CONNECTION_PROBE_TIMEOUT_MS);
+    }, timeoutMs);
   }
 
   function startConnectionProbes(targetRoom: Room) {
@@ -1059,7 +1132,7 @@ export function useRoom(playerName = "Player") {
     }
   }
 
-  function scheduleReconnect(reason: string, immediate = false) {
+  function scheduleReconnect(reason: string, immediate = false, tryWhileOffline = false) {
     if (suppressReconnect) {
       return;
     }
@@ -1069,6 +1142,7 @@ export function useRoom(playerName = "Player") {
     const roomId = activeRoomId.value.trim();
     const token = playerToken.value.trim();
     const name = localPlayerName.value.trim();
+    clearActionFeedback();
     if (!roomId || !token || !name) {
       clearConnectionProbeTimers();
       connected.value = false;
@@ -1078,7 +1152,7 @@ export function useRoom(playerName = "Player") {
     clearConnectionProbeTimers();
     connected.value = false;
     clearRestoredNoticeTimer();
-    if (!navigator.onLine) {
+    if (!tryWhileOffline && !navigator.onLine) {
       connectionState.value = "offline";
       joinError.value = "网络已断开，联网后会自动恢复牌局。";
       return;
@@ -1093,7 +1167,7 @@ export function useRoom(playerName = "Player") {
       if (suppressReconnect) {
         return;
       }
-      if (!navigator.onLine) {
+      if (!tryWhileOffline && !navigator.onLine) {
         connectionState.value = "offline";
         joinError.value = "网络已断开，联网后会自动恢复牌局。";
         return;
@@ -1121,7 +1195,9 @@ export function useRoom(playerName = "Player") {
       return;
     }
     clearReconnectTimer();
-    scheduleReconnect("manual_retry", true);
+    // WebViews may lag behind the real network. Allow one manual attempt,
+    // then return to ordinary offline handling if the request fails.
+    scheduleReconnect("manual_retry", true, true);
   }
 
   function handleBrowserOffline() {
@@ -1140,7 +1216,7 @@ export function useRoom(playerName = "Player") {
 
   function handleBrowserOnline() {
     if (offlinePractice) return;
-    if (suppressReconnect || connected.value || !activeRoomId.value || !playerToken.value) {
+    if (suppressReconnect || connected.value || !navigator.onLine || !activeRoomId.value || !playerToken.value) {
       return;
     }
     retryConnection();
@@ -1381,6 +1457,21 @@ export function useRoom(playerName = "Player") {
     window.history.replaceState(window.history.state, "", url.toString());
   }
 
+  function detachMatchSettlement() {
+    const current = state.value;
+    if (current?.roomMode !== "match" || current.phase !== "ended") {
+      returnToModeLobbyFromRoom("同桌续局已开始，可以重新配桌。");
+      return;
+    }
+    stopTerminalRecovery("");
+    connectionState.value = "idle";
+    clearStored(ROOM_KEY);
+    clearStored(LEGACY_TOKEN_KEY);
+    clearStored(tokenKey(activeRoomId.value));
+    playerToken.value = "";
+    state.value = { ...current, matchReplayEndsAt: 0 };
+  }
+
   function buildStateSyncFingerprint(snapshot: RoomStateSnapshot | null): string {
     if (!snapshot) {
       return "";
@@ -1404,6 +1495,7 @@ export function useRoom(playerName = "Player") {
             player.declaredReady ? 1 : 0,
             player.lobbyReady ? 1 : 0,
             player.occupancyId,
+            player.settlementAccepted ? 1 : 0,
             player.isBot ? 1 : 0,
             player.isAutoPlay ? 1 : 0,
             player.isConfiguredBot ? 1 : 0,
@@ -1426,6 +1518,7 @@ export function useRoom(playerName = "Player") {
       String(snapshot.completedRounds),
       snapshot.phase,
       String(snapshot.matchStartsAt),
+      String(snapshot.matchReplayEndsAt ?? 0),
       snapshot.responsePhase,
       snapshot.hostPlayerId,
       snapshot.dealerId,
@@ -1783,6 +1876,7 @@ export function useRoom(playerName = "Player") {
             reconnecting: Boolean(options?.reconnecting),
             preserveState: Boolean(options?.preserveState),
             matchmaking: Boolean(options?.matchmaking),
+            freshMatch: options?.freshMatch,
             exposeRoomIdInUrl: Boolean(options?.exposeRoomIdInUrl),
           };
     const forceNew = Boolean(resolvedOptions.forceNew || query.get("new") === "1");
@@ -1863,6 +1957,8 @@ export function useRoom(playerName = "Player") {
               analyticsVisitId: productVisitId(),
               roomMode: "match",
               matchOpen: true,
+              // Omitting this filter lets ordinary arrivals fill replay seats.
+              ...(resolvedOptions.freshMatch ? { freshMatch: true } : {}),
             })
           : await client.joinById(initialRoomId, {
               name: desiredName,
@@ -2135,6 +2231,9 @@ export function useRoom(playerName = "Player") {
         }
         returnToModeLobbyFromRoom(payload?.reason || TERMINAL_ROOM_CLOSE_MESSAGES[4110]);
       });
+      joined.onMessage("match_settlement_closed", () => {
+        if (isCurrentJoinedRoom()) detachMatchSettlement();
+      });
       joined.onMessage("declare_rejected", (payload: { reason?: string }) => {
         if (!isCurrentJoinedRoom()) {
           return;
@@ -2144,6 +2243,10 @@ export function useRoom(playerName = "Player") {
       });
       joined.onLeave((code) => {
         if (!isActiveConnection() || room.value !== joined) {
+          return;
+        }
+        if (code === MATCH_REPLAY_CLOSED) {
+          detachMatchSettlement();
           return;
         }
         if (code === 4110) {
@@ -2291,28 +2394,27 @@ export function useRoom(playerName = "Player") {
     }
   }
 
-  function sendDiscardCard(cardId: string) {
+  function sendDiscardCard(cardId: string): boolean {
     if (offlinePractice) {
-      if (offlineInputLocked()) return;
-      if (cardId && offlinePractice.discard(cardId)) {
-        clearActionFeedback();
-        applyOfflinePracticeView();
-        scheduleOfflineAutomation();
-      }
-      return;
+      if (offlineInputLocked() || !cardId || !offlinePractice.discard(cardId)) return false;
+      clearActionFeedback();
+      applyOfflinePracticeView();
+      scheduleOfflineAutomation();
+      return true;
     }
     if (!room.value || !cardId) {
-      return;
+      return false;
     }
     const decisionKey = decisionTimer.value.decisionKey;
     if (actionSubmissionLocked(decisionKey)) {
-      return;
+      return false;
     }
     if (safeRoomSend("discard_card", { cardId, ...(decisionKey ? { decisionKey } : {}) })) {
       beginActionSubmission(decisionKey);
-    } else {
-      reportUnsentAction(decisionKey);
+      return true;
     }
+    reportUnsentAction(decisionKey);
+    return false;
   }
 
   function declareFish(fishCardIds: string[]) {
@@ -2404,8 +2506,7 @@ export function useRoom(playerName = "Player") {
     if (offlinePractice) {
       if (offlineInputLocked() || offlinePractice.state.phase !== "ended") return false;
       cancelOfflineAutomation();
-      offlinePractice.startRound();
-      beginOfflineOpeningPresentation();
+      beginLocalPracticeRound();
       scheduleOfflineAutomation();
       return true;
     }
@@ -2415,6 +2516,10 @@ export function useRoom(playerName = "Player") {
   function returnLobby(): boolean {
     clearActionLogs();
     return safeRoomSend("return_lobby");
+  }
+
+  function acceptSettlement(roundNumber: number): boolean {
+    return safeRoomSend("accept_settlement", { roundNumber });
   }
 
   function dissolveRoom() {
@@ -2453,6 +2558,7 @@ export function useRoom(playerName = "Player") {
 
   async function leaveRoom(targetRoomId = ""): Promise<void> {
     if (offlinePractice) {
+      if (!offlinePractice.roundResult) persistOfflinePractice(false);
       cancelOfflineAutomation();
       offlineHiddenAt = null;
       clearOfflineOpeningPresentation();
@@ -2465,6 +2571,7 @@ export function useRoom(playerName = "Player") {
       return;
     }
     const departingRoom = room.value;
+    const finishedTutorial = Boolean(tutorial.value && state.value?.phase === "ended");
     const departingRoomId = targetRoomId.trim() || activeRoomId.value.trim() || pendingConnectionRoomId;
     suppressReconnect = true;
     activeConnectionSeq += 1;
@@ -2493,7 +2600,10 @@ export function useRoom(playerName = "Player") {
     url.searchParams.delete("new");
     window.history.replaceState(window.history.state, "", url.toString());
     if (departingRoom) {
-      await departingRoom.leave().catch(() => undefined);
+      const leave = departingRoom.leave().catch(() => undefined);
+      // The SDK waits for a server close frame. A finished tutorial must not
+      // block entry into a local game if the socket has gone half-open.
+      if (!finishedTutorial) await leave;
     }
   }
 
@@ -2602,6 +2712,7 @@ export function useRoom(playerName = "Player") {
     decisionTimer,
     connect,
     startOfflinePractice,
+    hasSavedPractice, practiceStrength, localPracticeStats, setPracticeStrength, offlineProgressPersistent,
     retryConnection,
     clearActionLogs,
     sendAction,
@@ -2612,6 +2723,7 @@ export function useRoom(playerName = "Player") {
     debugAdvanceOfflinePracticeAsBot,
     startGame,
     nextRound,
+    acceptSettlement,
     returnLobby,
     dissolveRoom,
     setScoringMode,

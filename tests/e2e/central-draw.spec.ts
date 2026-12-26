@@ -282,6 +282,12 @@ for (const action of ["hu", "chi"] as const) {
     await start(page, "draw_gold_settlement");
     await expect(page.getByTestId(`action-${action}`)).toBeEnabled();
     await page.getByTestId(`action-${action}`).click();
+    if (action === "chi") {
+      const guard = page.getByTestId("forfeit-hu-dialog");
+      await expect(guard.getByRole("button", { name: "返回胡牌" })).toBeFocused();
+      await expect(page.getByTestId("settlement-panel")).toHaveCount(0);
+      await guard.getByRole("button", { name: "确定放弃" }).click();
+    }
     await expect(page.getByTestId("settlement-panel")).toBeVisible();
     const gong = page.getByTestId("winning-slip").getByRole("img", { name: /金条公/ });
     await expect(gong).toHaveAttribute("data-color", "red");

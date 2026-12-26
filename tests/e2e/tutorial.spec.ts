@@ -70,7 +70,29 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 568, height: 320 
       await expect(page.getByTestId('seat-grid')).toBeVisible({ timeout: 20000 });
       await expect(page.getByTestId('tutorial-entry')).toHaveCount(0);
     } else if (viewport.width === 568) {
+      let roomRequests = 0;
+      let sockets = 0;
+      page.on('request', request => {
+        if (/^\/(?:rooms|matchmake)(?:\/|$)/.test(new URL(request.url()).pathname)) roomRequests++;
+      });
+      page.on('websocket', () => sockets++);
+      await page.context().setOffline(true);
       await practice.click();
+      await expect.poll(() => page.evaluate(() => (window as any).__siseLocalTest.getRoomState()?.roomId))
+        .toBe('offline-practice');
+      await expect(page.getByTestId('opponent-hand-count')).toHaveCount(3, { timeout: 20000 });
+      await expect(page.getByTestId('game-interaction')).toHaveCount(0);
+      expect(roomRequests).toBe(0);
+      expect(sockets).toBe(0);
+
+      // The deterministic declaration, special-draw and settlement fixtures
+      // below use the online room's debug_setup message, unavailable locally.
+      await page.getByTestId('game-settings').click();
+      await page.getByTestId('game-exit').click();
+      await page.getByTestId('confirm-exit').click();
+      await expect(page.getByTestId('mode-practice_bots')).toBeVisible();
+      await page.context().setOffline(false);
+      await page.evaluate(() => (window as any).__siseLocalTest.startServerPractice());
       await expect(page.getByTestId('opponent-hand-count')).toHaveCount(3, { timeout: 20000 });
       await stageDeclarationForTest(page);
       const declaration = page.getByTestId('declaration-guidance');

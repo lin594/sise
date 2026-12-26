@@ -297,6 +297,20 @@
         </div>
         </div>
         <div v-if="settingsPage === 'assist'">
+        <button class="setting-switch" type="button" role="switch" data-testid="show-listening"
+          :aria-checked="props.modelValue.showListening"
+          @click="emit('update:modelValue', { ...props.modelValue, showListening: !props.modelValue.showListening })">
+          <span><strong>听牌提示</strong><small>显示听牌标记和可见余量，点提示可查看所有等待牌</small></span>
+          <span class="switch-state" :class="{ active: props.modelValue.showListening }">{{ props.modelValue.showListening ? '开启' : '关闭' }}</span>
+        </button>
+        <button class="setting-switch" type="button" role="switch" data-testid="double-click-discard"
+          :aria-checked="props.modelValue[quickDiscardKey]"
+          @click="emit('update:modelValue', { ...props.modelValue, [quickDiscardKey]: !props.modelValue[quickDiscardKey] })">
+          <span><strong>双击手牌直接出牌</strong><small>仅限{{ props.modelValue.seniorMode ? "长辈版" : "普通版" }}，轮到你时快速连点同一张可出的牌即可打出</small></span>
+          <span class="switch-state" :class="{ active: props.modelValue[quickDiscardKey] }">
+            {{ props.modelValue[quickDiscardKey] ? '开启' : '关闭' }}
+          </span>
+        </button>
         <button class="setting-switch" type="button" role="switch" data-testid="context-hints-setting" :aria-checked="Boolean(props.contextHintsEnabled)" @click="emit('setContextHints', !props.contextHintsEnabled)"><span><strong>新手提示</strong><small>每个概念默认提示一次</small></span><span>{{ props.contextHintsEnabled ? '开启' : '关闭' }}</span></button>
         <button class="setting-switch" type="button" data-testid="context-hints-reset" @click="emit('resetContextHints')">重新学习：重置已读提示</button>
         <button
@@ -427,7 +441,11 @@
         >
           <div class="exit-symbol" aria-hidden="true">↗</div>
           <h2 id="exit-confirm-title">退出当前牌局？</h2>
-          <p id="exit-confirm-description">{{ props.tutorial ? "退出后结束这次教学演练，返回游戏模式大厅。" : "退出后你的座位会由机器人接管，你将返回游戏模式大厅。" }}</p>
+          <p id="exit-confirm-description">{{ props.tutorial
+            ? "退出后结束这次教学演练，返回游戏模式大厅。"
+            : props.onlineRoomFeatures
+              ? "退出后你的座位会由机器人接管，你将返回游戏模式大厅。"
+              : "返回玩法选择后，可以在大厅继续已保存的本机练习。" }}</p>
           <div class="exit-actions">
             <button ref="cancelExitButtonRef" type="button" data-testid="cancel-exit" @click="cancelExit">继续游戏</button>
             <button class="danger" type="button" data-testid="confirm-exit" @click="confirmExit">确认退出</button>
@@ -841,6 +859,9 @@ function setReduceMotion(reduceMotion: boolean): void {
 }
 
 const cardColorAssist = computed(() => props.modelValue.seniorMode || props.modelValue.showCardColorAssist);
+const quickDiscardKey = computed<"seniorDoubleClickDiscard" | "doubleClickDiscard">(
+  () => props.modelValue.seniorMode ? "seniorDoubleClickDiscard" : "doubleClickDiscard",
+);
 
 function setCardColorAssist(showCardColorAssist: boolean): void {
   emit("update:modelValue", { ...props.modelValue, showCardColorAssist });

@@ -22,9 +22,8 @@ export function useOfflineReadiness() {
 
     registerSW({
       immediate: true,
-      // The worker may activate immediately, but reloading during a live round
-      // would discard an offline practice session. Let the user choose when to
-      // switch the document to the newly cached application instead.
+      // Activate the worker without replacing the current match document.
+      // The app lets players choose when to switch to the cached update.
       onNeedReload: () => {
         updateAvailable.value = true;
       },

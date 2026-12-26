@@ -113,3 +113,62 @@ html[data-skin="puxian-house"] .board[data-table-layout="classic"] :is(.flow-bot
     outline-offset: -2px;
   }
 }
+
+/* Recent previews do not displace the complete keyboard-scrollable list. */
+.board .flow-card { cursor: pointer; }
+.board .flow-card:focus-within { outline: 2px solid #f5d58c; outline-offset: -2px; }
+.board .river-previews { display: none; }
+.board .flow-card .paper-flow-count::after {
+  content: " ›";
+  color: #f5d58c;
+  font-weight: 800;
+}
+.board .discard-strip .discard-token:last-child:not(.face-matched) { outline: 1px solid #95eee6; outline-offset: -1px; }
+@media (max-height: 500px), (max-width: 500px) {
+  html[data-skin="puxian-house"] .board[data-table-layout] .flow-card {
+    container: river / inline-size;
+    gap: 2px;
+  }
+  html[data-skin="puxian-house"] .board[data-table-layout] .flow-card .discard-strip {
+    flex: 0 0 32px;
+    min-width: 0;
+  }
+  .board .river-previews {
+    display: flex;
+    align-items: center;
+    flex: none;
+    pointer-events: none;
+  }
+  .board .river-previews .card {
+    width: 22px;
+    height: 24px;
+    border-radius: 5px;
+    font-size: 12px;
+  }
+  html:not(.show-card-color-assist) .river-previews .card + .card { margin-inline-start: -2px; }
+  .board .river-previews:has(+ .discard-strip[data-scroll-after="true"]) { visibility: hidden; }
+  @container river (max-width: 175px) {
+    html[data-skin="puxian-house"] .board[data-table-layout] .flow-card > .paper-flow-caption {
+      flex-direction: column;
+      align-items: flex-start;
+      gap: 0;
+      line-height: 1.1;
+    }
+  }
+  @container river (max-width: 137px) {
+    .board .flow-card .paper-flow-origin { display: none; }
+  }
+  @container river (max-width: 114px) {
+    html[data-skin="puxian-house"] .board[data-table-layout] .flow-card > .paper-flow-caption { display: none; }
+  }
+  @container river (max-width: 77px) {
+    .board .river-previews .card:first-child:not(:only-child) { display: none; }
+  }
+}
+
+:is(.board, .river-records) .card.face-matched {
+  outline: 2px solid #ffd65b;
+  outline-offset: -2px;
+  filter: drop-shadow(0 0 3px #ffcb35);
+}
+.board.lift-matches .card.face-matched { translate: 0 -1px; }

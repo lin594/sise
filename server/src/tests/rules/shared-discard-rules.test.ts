@@ -140,3 +140,44 @@ test("a nonempty Putian listening set cannot remove every rule-legal bot discard
   assert.equal(session.chooseBotDiscard({ hand, visibleCards: [], strength: 50, random: () => 0 })?.id, "general");
   assert.deepEqual(hand.map((card) => card.id), ["chariot", "horse", "pawn", "general", "gold"]);
 });
+
+test("both hosts filter stranded melds and settle an impossible restored discard as a draw", () => {
+  // Standard protected cards can normally be decomposed. Use a stricter
+  // registered rule to reproduce an otherwise unreachable stranded single.
+  const target: Card = { id: "target", color: "red", type: "ju", source: "upper" };
+  const hand: Card[] = [
+    ...[1, 2].map(index => ({ ...target, id: "ju" + index })), blocked,
+  ];
+  const online = new FourColorGameRoom() as any;
+  online.gameSession = createSession();
+  online.state = new GameState();
+  online.playerOrder = ["seat_0", "seat_1", "seat_2", "seat_3"];
+  for (const id of online.playerOrder) {
+    online.state.players.set(id, Object.assign(new PlayerState(), { clientId: id }));
+  }
+  const offline = new OfflinePracticeSession("测试玩家");
+  (offline.gameSession as any).registry.register(variant);
+  for (const host of [online, offline as any]) {
+    const game: GameSession = host.gameSession;
+    const core = game.state;
+    host.state.phase = "playing";
+    host.state.responsePhase = "collective";
+    core.pendingResponse = { ownerId: "seat_3", card: target, collectives: new Map() };
+    core.playerHands.set("seat_0", hand);
+    const peng = () => host.getAvailableActions("seat_0", true).find((entry: any) => entry.action === "peng");
+    assert.ok(peng().enabled);
+    game.useRuleSet(variantRef);
+    assert.equal(peng().enabled, false);
+    assert.deepEqual(peng().candidates, []);
+    // Restore an inconsistent declaration under the real rules. No ordinary
+    // discard can repair a missing declared kan, and this hand cannot win.
+    game.useRuleSet(PUTIAN_V1_RULE_REF);
+    host.state.players.get("seat_0").declaredKongs = 1;
+    core.playerHands.set("seat_0", [blocked]);
+    host.enterDiscardStage("seat_0", "PENG");
+    if (host === offline) offline.advanceAutomation();
+    assert.equal(host.state.phase, "ended");
+    assert.equal(host.state.lastAction, "seat_0 DRAW_NO_DISCARD");
+    assert.equal(host.lastRoundResult.winnerId, null);
+  }
+});

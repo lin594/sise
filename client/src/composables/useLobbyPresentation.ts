@@ -15,7 +15,7 @@ export const lobbyModes: LobbyMode[] = [
   {
     id: "practice_bots" as const,
     name: "单人练习",
-    description: "在本机和 3 位电脑打一局；资源备好后断网也能直接玩，退出或刷新后重新开局。",
+    description: "在本机和 3 位电脑打一局；资源备好后断网也能继续练习。",
     badge: "推荐新手",
     enabled: true,
   },
@@ -126,11 +126,11 @@ export function useLobbyPresentation({ state, players, connected, mySeatId, matc
     }
     if (state.value?.roomMode === "match") {
       const humanCount = players.value.filter((player) => !player.isConfiguredBot).length;
-      if (hasOfflineFriend.value) {
+      if (hasOfflineFriend.value && !state.value.completedRounds) {
         return "有牌友正在恢复连接，座位会为对方暂时保留。";
       }
       return matchSecondsLeft.value > 0
-        ? `已找到 ${humanCount} 位真人，${matchSecondsLeft.value} 秒后电脑补位自动开始。`
+        ? `${state.value.completedRounds ? "同桌续局" : "已找到"} ${humanCount} 位真人，${matchSecondsLeft.value} 秒后电脑补位自动开始。`
         : "正在准备开局，请稍候。";
     }
     if (state.value?.roomMode !== "friends") {
@@ -193,12 +193,10 @@ export function useLobbyPresentation({ state, players, connected, mySeatId, matc
     if (!mySeatId.value) return "";
     if (state.value?.roomMode === "match") {
       if (hasOfflineFriend.value) {
-        return "有牌友正在恢复连接，暂不能开始";
+        return state.value.completedRounds ? "有牌友正在恢复连接，倒计时结束会自动补位" : "有牌友正在恢复连接，暂不能开始";
       }
       if (isHost.value) return "不想等待时，可立即补齐电脑";
-      return matchSecondsLeft.value > 0
-        ? `约 ${matchSecondsLeft.value} 秒后自动开始`
-        : "正在准备自动开始";
+      return "自动补位开局，或由首位牌友提前开始";
     }
     if (!isHost.value) return mePlayer.value?.lobbyReady ? "已准备，等待房主开始" : "请先确认准备";
     if (state.value?.roomMode !== "friends") return "";

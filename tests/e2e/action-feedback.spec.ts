@@ -79,3 +79,64 @@ test("an accepted meld yields immediately to the next discard instruction", asyn
   await expect(page.getByTestId("discard-confirm")).toBeDisabled();
   await expect(page.getByTestId("action-feedback")).toHaveCount(0);
 });
+
+test("a receipt without the following state refreshes the table without resubmitting", async ({ page }) => {
+  let dropUpdates = false;
+  let receipts = 0;
+  let actions = 0;
+  await page.routeWebSocket(/.*/, socket => {
+    const server = socket.connectToServer();
+    socket.onMessage(frame => {
+      if (frame.includes("action") && frame.includes("candidateId")) actions++;
+      if (frame.includes("sync_state")) dropUpdates = false;
+      server.send(frame);
+    });
+    server.onMessage(frame => {
+      if (dropUpdates) return;
+      socket.send(frame);
+      if (frame.includes("action_received")) {
+        receipts++;
+        dropUpdates = true;
+      }
+    });
+  });
+  await page.goto("/?e2eDebug=1");
+  await startLobbyAction(page);
+  await finishDeclarationIfNeeded(page);
+  await setupChiScenario(page);
+  const refresh = page.waitForRequest(request => request.url().includes("/private-state"), { timeout: 10_000 });
+  await page.getByTestId("action-chi").click();
+  await expect.poll(() => page.evaluate(() =>
+    (window as any).__siseLocalTest.getDeferredChiDebug().feedback?.status,
+  )).toBe("received");
+  await refresh;
+  await expect(page.getByTestId("discard-confirm")).toBeVisible();
+  expect(receipts).toBe(1);
+  expect(actions).toBe(1);
+});
+
+test("a deferred Grab is cancelled if the collective pass never arrives", async ({ page }) => {
+  let dropped = 0;
+  await page.routeWebSocket(/.*/, socket => {
+    const server = socket.connectToServer();
+    socket.onMessage(frame => {
+      if (frame.includes("action") && frame.includes("pass")) {
+        dropped++;
+        return;
+      }
+      server.send(frame);
+    });
+  });
+  await page.goto("/?e2eDebug=1");
+  await startLobbyAction(page);
+  await finishDeclarationIfNeeded(page);
+  await page.evaluate(() => (window as any).__siseLocalTest.setupScenario("chi_before_peng"));
+  const grab = page.getByTestId("action-deferred-pass");
+  await grab.click();
+  const waiting = page.getByTestId("decision-status").filter({ hasText: "已确认抓" });
+  await expect(waiting).toBeVisible();
+  await expect(page.getByTestId("table-notice-toast")).toContainText("暂未收到服务器确认");
+  await expect(waiting).toHaveCount(0);
+  await expect(grab).toBeEnabled();
+  expect(dropped).toBe(1);
+});

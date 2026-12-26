@@ -4,7 +4,6 @@ import { emitProductEvent } from "../analytics/runtime.js";
 
 import { createTutorialDeal, advanceTutorial, type TutorialProgress } from "./tutorial.js";
 import { tutorialStepNumber, type TutorialTrack } from "../game-core/tutorial.js";
-import { countHiddenKans } from "../rules/declared-kans.js";
 import {
   buildVisibleRemainingByFace,
   findCurrentListeningWaits,
@@ -19,7 +18,7 @@ import type { ActionType, Card } from "../rules/types.js";
 import { tryExecuteChi } from "./flow/actions/chi.js";
 import { tryExecuteKai } from "./flow/actions/kai.js";
 import { tryExecutePeng } from "./flow/actions/peng.js";
-import { buildChiCandidates, buildKaiCandidates, buildPengCandidates } from "./flow/action-candidates.js";
+import { buildChiCandidates } from "./flow/action-candidates.js";
 import { applyDebugScenario as applyDebugScenarioFlow } from "./flow/debug-scenarios.js";
 import {
   areAllDeclarationsReady as areAllDeclarationsReadyUtil,
@@ -84,6 +83,7 @@ import {
   ENDED_ROOM_SNAPSHOT_TTL_MS,
   ROOM_RECOVERY_VERSION,
   assertRoomRecoverySnapshot,
+  normalizeRecoveredMelds,
   type RoomRecoverySnapshot,
 } from "./room-recovery.js";
 import {
@@ -115,6 +115,8 @@ interface RoomCreateOptions {
 }
 
 interface RoomJoinOptions {
+  matchOpen?: boolean;
+  freshMatch?: true;
   analyticsVisitId?: string;
   name?: string;
   playerToken?: string;
@@ -149,6 +151,10 @@ const QUICK_PHRASES_BY_ID = new Map(quickPhrases.map((phrase) => [phrase.id, phr
 export const DEFAULT_OPERATION_TIMEOUT_MS = 30_000;
 export const DEFAULT_DECLARE_TIMEOUT_MS = 45_000;
 export const DEFAULT_RECONNECT_GRACE_MS = 5_000;
+const MATCH_REPLAY_CLOSED = 4111;
+const MATCH_REPLAY_CHOICE_MS = 30_000;
+const MATCH_REPLAY_GATHER_MS = 8_000;
+const MATCH_REPLAY_FILL_MS = 4_000;
 
 export function isDebugScenarioFeatureEnabled(nodeEnv: unknown, rawFlag: unknown): boolean {
   return String(nodeEnv ?? "").trim().toLowerCase() !== "production" && String(rawFlag ?? "").trim() === "1";
@@ -236,6 +242,7 @@ export class FourColorGameRoom extends Room<{ state: GameState }> {
   private readonly huChecksBySeat = new Map<string, { total: number; valid: number }>();
   private botTimer: ReturnType<typeof setTimeout> | null = null;
   private matchStartTimer: ReturnType<typeof setTimeout> | null = null;
+  private matchReplayTimer: ReturnType<typeof setTimeout> | null = null;
   private declareTimer: ReturnType<typeof setTimeout> | null = null;
   private declareIntroTimer: ReturnType<typeof setTimeout> | null = null;
   private declareIntroStageTimers: ReturnType<typeof setTimeout>[] = [];
@@ -355,6 +362,10 @@ export class FourColorGameRoom extends Room<{ state: GameState }> {
 
     this.onMessage("next_round", (client) => {
       this.handleNextRound(client);
+    });
+
+    this.onMessage("accept_settlement", (client, payload: { roundNumber?: unknown } | undefined) => {
+      this.handleAcceptSettlement(client, payload);
     });
 
     this.onMessage("return_lobby", (client) => {
@@ -518,6 +529,14 @@ export class FourColorGameRoom extends Room<{ state: GameState }> {
       return;
     }
 
+    // A reservation can outlive the listing that produced it. Recheck at admission.
+    if (this.state.roomMode === "match" && this.state.completedRounds > 0 &&
+        (options?.matchOpen !== true || options.freshMatch === true)) {
+      client.leave(MATCH_REPLAY_CLOSED);
+      this.scheduleRoomIdleIfEmpty();
+      return;
+    }
+
     if (this.state.phase !== "waiting") {
       client.send("join_error", { message: "游戏已开始，当前仅支持重连玩家进入。" });
       client.leave(4100);
@@ -623,6 +642,15 @@ export class FourColorGameRoom extends Room<{ state: GameState }> {
       this.broadcastAvailableActions();
       return;
     }
+    if (consentedLeave && this.state.roomMode === "match" && this.state.phase === "ended") {
+      // Keep the immutable result for anyone still reviewing. A deliberate
+      // exit only drops this player's seat and recovery credential.
+      this.removeSeat(seatId, false);
+      if (this.state.hostPlayerId === seatId) this.transferHostToLowestOnlineHuman();
+      this.broadcastAvailableActions();
+      this.scheduleRoomIdleIfEmpty();
+      return;
+    }
     if (this.state.phase === "waiting") {
       if (consentedLeave) {
         const wasHost = this.state.hostPlayerId === seatId;
@@ -684,6 +712,7 @@ export class FourColorGameRoom extends Room<{ state: GameState }> {
     this.clearCollectiveTimer();
     this.clearRoomIdleTimer();
     this.clearMatchStartTimer();
+    this.clearMatchReplayTimer();
     for (const timer of this.seatDisconnectTimers.values()) {
       clearTimeout(timer);
     }
@@ -731,6 +760,7 @@ export class FourColorGameRoom extends Room<{ state: GameState }> {
               ownerId: this.pendingResponse.ownerId,
               card: { ...this.pendingResponse.card },
               collectives: [...this.pendingResponse.collectives].map(([seatId, choice]) => [seatId, { ...choice }]),
+              collectiveResolved: this.pendingResponse.collectiveResolved,
               responsePhaseAfterNoResponse: this.pendingResponse.responsePhaseAfterNoResponse,
             }
           : null,
@@ -792,6 +822,7 @@ export class FourColorGameRoom extends Room<{ state: GameState }> {
           collectives: new Map(
             privateState.pendingResponse.collectives.map(([seatId, choice]) => [seatId, { ...choice }]),
           ),
+          collectiveResolved: privateState.pendingResponse.collectiveResolved,
           responsePhaseAfterNoResponse: privateState.pendingResponse.responsePhaseAfterNoResponse,
         }
       : null;
@@ -822,6 +853,10 @@ export class FourColorGameRoom extends Room<{ state: GameState }> {
       const player = this.state.players.get(seatId);
       if (player?.declaredReady) player.declarationStep = "done";
     }
+    if (this.state.phase === "playing") {
+      normalizeRecoveredMelds(this.state);
+      this.updatePublicHandCounts();
+    }
     this.declareTimerTotalMs = privateState.declareTimerTotalMs;
     this.responseTimerTotalMs = privateState.responseTimerTotalMs;
     this.collectiveResponseEndsAt = privateState.collectiveResponseEndsAt ??
@@ -831,8 +866,8 @@ export class FourColorGameRoom extends Room<{ state: GameState }> {
     this.collectiveQueue = [...privateState.collectiveQueue];
     this.collectiveCursor = privateState.collectiveCursor;
     this.collectiveResponderId = privateState.collectiveResponderId;
-    if (this.tutorial && this.state.responsePhase === "collective") {
-      // Older tutorials used a 120 s deadline and could pause on a pass-only seat.
+    if (this.state.roomMode === "practice" && this.state.responsePhase === "collective") {
+      // Older practice and tutorial snapshots could carry a shared deadline.
       // Rebuild the poll from the saved choices under the self-paced rules.
       this.collectiveResponseEndsAt = 0;
       this.collectiveResponderId = null;
@@ -872,7 +907,7 @@ export class FourColorGameRoom extends Room<{ state: GameState }> {
     const recoveredIdleExpiresAt = this.roomIdleExpiresAt;
     this.roomIdleTimer = null;
     this.scheduleRoomIdleIfEmpty(recoveredIdleExpiresAt > 0 ? recoveredIdleExpiresAt : undefined);
-    this.state.matchStartsAt = 0;
+    if (!this.isMatchReplayLobby()) this.state.matchStartsAt = 0;
     this.state.declareEndsAt = 0;
     this.state.responseEndsAt = 0;
 
@@ -890,6 +925,8 @@ export class FourColorGameRoom extends Room<{ state: GameState }> {
 
     if (this.state.phase === "waiting") {
       this.onMatchRosterChanged();
+    } else if (this.state.phase === "ended" && this.state.matchReplayEndsAt > 0) {
+      this.scheduleMatchReplay(this.state.matchReplayEndsAt);
     } else if (this.state.phase === "declaring") {
       this.startDeclaringPhase();
     } else if (this.state.phase === "playing") {
@@ -966,7 +1003,7 @@ export class FourColorGameRoom extends Room<{ state: GameState }> {
    */
   private handleNextRound(client: Client): void {
     if (this.state.roomMode === "match") {
-      this.sendLobbyError(client, "individual_rematch", "快速配桌结束后，请点击“再来一局”重新配桌。");
+      this.sendLobbyError(client, "individual_rematch", "快速配桌结束后，请选择“同桌继续”或“换桌重配”。");
       return;
     }
     const seatId = this.seatBySession.get(client.sessionId);
@@ -974,15 +1011,37 @@ export class FourColorGameRoom extends Room<{ state: GameState }> {
       return;
     }
     if (this.state.roomMode === "friends") {
-      const problem = this.friendRoomStartProblem();
-      if (problem) {
-        this.sendLobbyError(client, "cannot_start", problem);
-        return;
+      // A completed friend round already has four seats. An offline
+      // player's computer covers the new hand until the player reconnects.
+      for (const [playerId, player] of this.state.players) {
+        if (!player.isConfiguredBot && !player.connected) {
+          this.clearTakeoverTimer(playerId);
+          player.isBot = true;
+          this.botIds.add(playerId);
+        }
       }
     } else {
       this.ensureBotSeatsForStart();
     }
     this.bootstrapRound();
+  }
+
+  private handleAcceptSettlement(client: Client, payload: { roundNumber?: unknown } | undefined): void {
+    const seatId = this.seatBySession.get(client.sessionId);
+    const player = seatId ? this.state.players.get(seatId) : undefined;
+    if (this.state.phase !== "ended" || !this.lastRoundResult ||
+        payload?.roundNumber !== this.state.completedRounds ||
+        !player?.connected || player.isConfiguredBot || player.settlementAccepted) return;
+
+    if (this.state.roomMode === "match") {
+      const now = Date.now();
+      if (this.state.matchReplayEndsAt <= now) return;
+      this.scheduleMatchReplay(Math.min(this.state.matchReplayEndsAt, now + MATCH_REPLAY_GATHER_MS));
+    } else if (this.state.roomMode !== "friends" || seatId === this.state.hostPlayerId) {
+      return;
+    }
+    player.settlementAccepted = true;
+    this.broadcastAvailableActions();
   }
 
   /**
@@ -1391,6 +1450,10 @@ export class FourColorGameRoom extends Room<{ state: GameState }> {
   }
 
   private removeSeat(seatId: string, notifyClient: boolean): void {
+    if (this.isMatchReplayLobby()) {
+      if (this.lastRoundResult?.winnerId === seatId) this.lastRoundResult = null;
+      if (this.nextRoundSetup?.mode === "fixed" && this.nextRoundSetup.dealerId === seatId) this.nextRoundSetup = null;
+    }
     this.clearSeatReleaseTimer(seatId);
     this.clearTakeoverTimer(seatId);
     const sessionIds = [...this.seatBySession.entries()]
@@ -1493,6 +1556,12 @@ export class FourColorGameRoom extends Room<{ state: GameState }> {
     if (this.state.hostPlayerId === seatId) {
       this.transferHostToLowestOnlineHuman();
     }
+    // Keep the ceremony's deadline and public cue. startDeclaringPhase will
+    // submit for this seat only if it is still under bot control then.
+    if (this.state.phase === "declaring" && this.declareIntroTimer) {
+      this.broadcastAvailableActions();
+      return;
+    }
     this.state.lastAction = `TAKEOVER ${seatId}`;
     if (this.state.phase === "declaring" && !player.declaredReady) {
       this.submitDefaultDeclaration(seatId, true);
@@ -1593,11 +1662,59 @@ export class FourColorGameRoom extends Room<{ state: GameState }> {
     );
   }
 
+  private isMatchReplayLobby(): boolean {
+    return this.state.roomMode === "match" && this.state.phase === "waiting" && this.state.completedRounds > 0;
+  }
+
+  private clearMatchReplayTimer(): void {
+    if (this.matchReplayTimer) clearTimeout(this.matchReplayTimer);
+    this.matchReplayTimer = null;
+  }
+
+  private scheduleMatchReplay(deadline: number): void {
+    this.clearMatchReplayTimer();
+    this.state.matchReplayEndsAt = deadline;
+    this.matchReplayTimer = setTimeout(() => this.finishMatchReplayChoice(), Math.max(0, deadline - Date.now()));
+  }
+
+  private finishMatchReplayChoice(): void {
+    this.clearMatchReplayTimer();
+    this.state.matchReplayEndsAt = 0;
+    if (this.state.roomMode !== "match" || this.state.phase !== "ended") return;
+    const retainedSeatIds = new Set(
+      [...this.state.players.values()]
+        .filter((player) => !player.isConfiguredBot && player.connected && player.settlementAccepted)
+        .map((player) => player.clientId),
+    );
+    if (!retainedSeatIds.size) {
+      this.broadcastAvailableActions();
+      return;
+    }
+    for (const client of this.clients.slice()) {
+      const seatId = this.seatBySession.get(client.sessionId);
+      if (seatId && !retainedSeatIds.has(seatId)) {
+        client.send("match_settlement_closed");
+        client.leave(MATCH_REPLAY_CLOSED);
+      }
+    }
+    for (const seatId of this.playerOrder) {
+      if (!retainedSeatIds.has(seatId)) this.removeSeat(seatId, false);
+    }
+    if (!retainedSeatIds.has(this.state.hostPlayerId)) this.transferHostToLowestOnlineHuman();
+    // A continuing small-hu winner keeps the deal. If that player leaves,
+    // an incoming occupant of the same seat must not inherit the win.
+    if (this.lastRoundResult?.winnerId && !retainedSeatIds.has(this.lastRoundResult.winnerId)) this.lastRoundResult = null;
+    if (this.nextRoundSetup?.mode === "fixed" && !retainedSeatIds.has(this.nextRoundSetup.dealerId)) this.nextRoundSetup = null;
+    this.backToLobby();
+    this.onMatchRosterChanged();
+  }
+
   private updateMatchOpen(matchOpen: boolean): void {
     void this.setMetadata({
       phase: this.state.phase,
       roomMode: "match",
       matchOpen,
+      freshMatch: this.state.completedRounds === 0,
       hostPlayerId: this.state.hostPlayerId,
       occupiedSeats: this.playerOrder.length,
     });
@@ -1651,17 +1768,29 @@ export class FourColorGameRoom extends Room<{ state: GameState }> {
     // A refresh must not restart the visible countdown. Keep its authoritative
     // deadline while a reserved seat is offline; when that seat reconnects (or
     // expires), the same deadline is resumed and an elapsed one starts at once.
-    if (hasDisconnectedHuman) {
+    const replayLobby = this.isMatchReplayLobby();
+    if (hasDisconnectedHuman && !replayLobby) {
       return;
     }
     const roomIsFull = this.state.players.size >= this.targetSeats;
-    this.scheduleMatchStart(roomIsFull ? this.matchFullStartMs : this.matchWaitMs);
+    this.scheduleMatchStart(roomIsFull && !hasDisconnectedHuman ? this.matchFullStartMs
+      : replayLobby ? MATCH_REPLAY_FILL_MS : this.matchWaitMs);
     // Pair the absolute deadline with a fresh server clock sample. Client
     // device clocks are not guaranteed to match the host that runs this room.
     this.broadcastAvailableActions();
   }
 
   private attemptMatchStart(): void {
+    if (this.isMatchReplayLobby()) {
+      // The short replay fill deadline also releases disconnected reserves, so
+      // one player closing the page cannot make the others wait a minute.
+      for (const seatId of this.playerOrder) {
+        const player = this.state.players.get(seatId);
+        if (player && !player.isConfiguredBot && !player.connected) this.removeSeat(seatId, false);
+      }
+      if (!this.state.players.get(this.state.hostPlayerId)?.connected) this.transferHostToLowestOnlineHuman();
+      if (this.connectedMatchHumanCount() === 0) this.clearMatchStartTimer();
+    }
     if (
       this.state.roomMode !== "match" ||
       this.state.phase !== "waiting" ||
@@ -2010,10 +2139,12 @@ export class FourColorGameRoom extends Room<{ state: GameState }> {
     this.clearDeclareTimer();
     this.clearDeclareIntroTimer();
     this.state.phase = "declaring";
+    this.state.matchReplayEndsAt = 0;
     this.deck = this.gameSession.createShuffledDeck();
     this.publicGeneralPool = [];
     this.dealerCard = null;
     this.dealerPickerId = null;
+    this.ops.clearResponseCard();
     this.pendingResponse = null;
     this.pendingFishDeclarations.clear();
     this.awaitingDiscardOwnerId = null;
@@ -2208,7 +2339,7 @@ export class FourColorGameRoom extends Room<{ state: GameState }> {
 
   /**
    * 作用：判断某座位当前是否享有单人练习的真人不限时决策。
-   * 普通练习只等待在线真人的本地决策。教学还等待学员抢牌和断线重连。
+   * 练习只等待真人确实可做的决策，单纯预览吃牌不阻塞轮询。教学还等待学员断线重连。
    */
   private isPracticeDecisionUntimed(seatId: string): boolean {
     if (this.state.roomMode !== "practice") {
@@ -2226,7 +2357,9 @@ export class FourColorGameRoom extends Room<{ state: GameState }> {
       return false;
     }
     if (this.state.responsePhase === "collective") {
-      return learner && this.collectiveResponderId === seatId;
+      return this.collectiveResponderId === seatId &&
+        !this.pendingResponse.collectives.has(seatId) &&
+        (learner || this.hasCollectiveActionBeyondPass(seatId));
     }
     return (
       this.pendingResponse.ownerId === seatId &&
@@ -2273,8 +2406,8 @@ export class FourColorGameRoom extends Room<{ state: GameState }> {
     }
     const dealerIntroActive =
       this.state.phase === "declaring" &&
-      /^DEALER(?:_PICK|_CARD)?\s+\S+/.test(this.state.lastAction) &&
-      this.state.responseEndsAt > 0;
+      (this.declareIntroTimer !== null ||
+        (/^DEALER(?:_PICK|_CARD)?\s+\S+/.test(this.state.lastAction) && this.state.responseEndsAt > 0));
     player.isAutoPlay = enabled;
     player.isBot = false;
     if (enabled) {
@@ -2484,7 +2617,7 @@ export class FourColorGameRoom extends Room<{ state: GameState }> {
         clearAwaitingDiscardOwner: () => {
           this.awaitingDiscardOwnerId = null;
         },
-        declareNoDiscardWin: (ownerIdArg, tag) => this.declareNoDiscardWin(ownerIdArg, tag),
+        declareNoDiscardWin: (ownerIdArg, tag) => this.finishWithoutDiscard(ownerIdArg, tag),
       },
       ownerId,
     );
@@ -2753,9 +2886,12 @@ export class FourColorGameRoom extends Room<{ state: GameState }> {
       return;
     }
     if (decision === "local_chi") {
-      this.acknowledgeAction(client, seatId, action, decisionKey);
-      this.clearCollectiveTimer();
-      this.executeEat(seatId, candidateId);
+      // A successful meld clears the old timer and may immediately arm a
+      // discard timer. Acknowledge only the committed choice, before that switch.
+      if (!this.executeEat(seatId, candidateId, () => this.acknowledgeAction(client, seatId, action, decisionKey))) {
+        this.rejectAction(client, "invalid_candidate", seatId);
+        this.sendAvailableActionsToClient(client, seatId);
+      }
       return;
     }
     if (decision === "local_pass_upper") {
@@ -2843,18 +2979,12 @@ export class FourColorGameRoom extends Room<{ state: GameState }> {
    * 副作用：写入 awaitingDiscardOwner 与 local_draw 状态。
    */
   private enterDiscardStage(ownerId: string, tag: string): void {
-    const hand = this.playerHands.get(ownerId) ?? [];
-    if (this.gameSession.rules.enforceDeclaredKans && !hand.some(card => this.ops.canDiscardCard(ownerId, card.id))
-      && countHiddenKans(hand) >= (this.state.players.get(ownerId)?.declaredKongs ?? 0)
-      && this.gameSession.rules.explainHand(hand).valid) {
-      this.declareNoDiscardWin(ownerId, tag);
-      return;
-    }
     this.traceStep("enter_discard_stage", `owner=${ownerId} tag=${tag}`);
     this.gameSession.enterDiscardStage(
       {
         playerHand: this.playerHands.get(ownerId) ?? [],
-        declareNoDiscardWin: (ownerIdArg, tagArg) => this.declareNoDiscardWin(ownerIdArg, tagArg),
+        canDiscardCard: (cardId) => this.ops.canDiscardCard(ownerId, cardId),
+        declareNoDiscardWin: (ownerIdArg, tagArg) => this.finishWithoutDiscard(ownerIdArg, tagArg),
         createPendingResponse: ({ ownerId: ownerIdArg, card, source }) => createPendingResponse(ownerIdArg, card, source),
         setPendingResponse: (pending) => {
           this.pendingResponse = pending;
@@ -2864,9 +2994,7 @@ export class FourColorGameRoom extends Room<{ state: GameState }> {
         },
         resetCollectivePolling: () => this.resetCollectivePolling(),
         applyEnterDiscardStageState: (ownerIdArg, tagArg) => applyEnterDiscardStageState(this.state, ownerIdArg, tagArg),
-        clearResponseCard: () => {
-          this.state.responseCard = new CardSchema();
-        },
+        clearResponseCard: () => this.ops.clearResponseCard(),
         syncAllPrivateHands: () => this.syncAllPrivateHands(),
         tickBots: () => this.tickBots(),
       },
@@ -3039,9 +3167,8 @@ export class FourColorGameRoom extends Room<{ state: GameState }> {
   }
 
   private currentCollectiveResponseWindowMs(): number {
-    // Only the learner and bots play here. Poll actual interrupts, skipping pass-only seats.
-    // The learner's decision is untimed, so there is no shared waiting period.
-    if (this.tutorial) return 0;
+    // One human and bots need no shared privacy window. Poll actual interrupts only.
+    if (this.state.roomMode === "practice") return 0;
     const connectedHumans = this.playerOrder.filter((seatId) => {
       const player = this.state.players.get(seatId);
       return Boolean(player?.connected && !player.isConfiguredBot && !this.botIds.has(seatId));
@@ -3076,21 +3203,14 @@ export class FourColorGameRoom extends Room<{ state: GameState }> {
    */
   private executeResponseWinner(winnerId: string, choice: { action: ActionType; candidateId?: string }): void {
     const pending = this.pendingResponse;
-    if (!pending) {
-      return;
-    }
-    if ((choice.action === "kai" || choice.action === "peng" || choice.action === "chi") &&
-      (!choice.candidateId || !this.preservesDeclaredKongsAfterAction(winnerId, choice.action, pending.card, choice.candidateId))) return;
-    if (choice.action === "hu" && !this.ops.explainHuForSeat(winnerId,
-      this.playerHands.get(winnerId) ?? [], pending.card, this.getHuWildcardCount()).valid) return;
+    // A late collective callback must not disturb a newer discard decision.
+    if (!pending || this.awaitingDiscardOwnerId || this.state.responsePhase !== "collective") return;
     this.collectiveResponseEndsAt = 0;
-    const sourceOwnerId = String(this.state.pollOriginPlayerId || pending.ownerId || "");
-    if (
-      pending.card.source === "upper" &&
-      (choice.action === "hu" || choice.action === "kai" || choice.action === "peng" || choice.action === "chi")
-    ) {
-      this.ops.consumePendingDiscard(sourceOwnerId, pending.card);
-    }
+    const consumePendingDiscard = () => {
+      if (pending.card.source === "upper") {
+        this.ops.consumePendingDiscard(this.state.pollOriginPlayerId || pending.ownerId, pending.card);
+      }
+    };
     this.traceStep(
       "execute_response_winner",
       `winner=${winnerId} action=${choice.action} candidate=${choice.candidateId ?? "-"}`,
@@ -3127,7 +3247,10 @@ export class FourColorGameRoom extends Room<{ state: GameState }> {
           if (!candidateId || !this.preservesDeclaredKongsAfterAction(seatId, "chi", pendingCard, candidateId)) {
             return false;
           }
-          return tryExecuteChi(operationDeps, seatId, pendingCard, candidateId).ok;
+          const before = [...(this.playerHands.get(seatId) ?? [])];
+          const ok = tryExecuteChi(operationDeps, seatId, pendingCard, candidateId).ok;
+          if (ok) this.recordMeld(seatId, pendingCard, before);
+          return ok;
         },
         isEatResponder: (ownerId, responderId) => this.isEatResponder(ownerId, responderId),
         getNextPlayerId: (playerId) => this.getNextPlayerId(playerId),
@@ -3135,10 +3258,14 @@ export class FourColorGameRoom extends Room<{ state: GameState }> {
           this.state.lastAction = value;
         },
         startTurn: (ownerId, tag) => this.startTurn(ownerId, tag),
-        enterDiscardStage: (ownerId, tag) => this.enterDiscardStage(ownerId, tag),
+        enterDiscardStage: (ownerId, tag) => {
+          consumePendingDiscard();
+          this.enterDiscardStage(ownerId, tag);
+        },
         enterNoResponsePath: () => this.enterNoResponsePath(),
         endRound: (lastAction, winnerIdArg, groups) => {
           if (winnerIdArg) {
+            consumePendingDiscard();
             const result = this.ops.explainHuForSeat(winnerIdArg, this.playerHands.get(winnerIdArg) ?? [], pending.card, 0);
             const group = result.details?.find((item) => item.cards.some((card) => card.id === pending.card.id));
             this.recordMeld(winnerIdArg, pending.card, group?.cards.filter((card) => card.id !== pending.card.id) ?? [], "hu");
@@ -3180,19 +3307,20 @@ export class FourColorGameRoom extends Room<{ state: GameState }> {
     );
     this.state.currentPlayerId = plan.localOwnerId;
     this.state.currentTurnPlayerId = plan.localOwnerId;
-    this.state.activeResponderId = "";
+    this.clearBotTimer();
+    this.resetCollectivePolling();
+    pending.collectiveResolved = true;
     this.state.loopStage = "transition";
     if (this.localTransitionDelayMs <= 0) {
       this.state.responseEndsAt = 0;
       this.enterOwnerLocalPhaseAfterNoResponse(ownerId);
       return;
     }
-    this.clearCollectiveTimer();
     this.state.responseEndsAt = Date.now() + this.localTransitionDelayMs;
     this.collectiveTimer = setTimeout(() => {
       this.collectiveTimer = null;
       this.state.responseEndsAt = 0;
-      if (this.state.phase !== "playing" || this.state.lastAction !== "NO_RESPONSE") {
+      if (this.state.phase !== "playing" || this.pendingResponse !== pending || !pending.collectiveResolved) {
         return;
       }
       this.enterOwnerLocalPhaseAfterNoResponse(ownerId);
@@ -3267,7 +3395,7 @@ export class FourColorGameRoom extends Room<{ state: GameState }> {
    * 关键输入/输出：输入 ownerId；输出无返回值。
    * 副作用：更新 lastAction 并进入手动弃牌阶段。
    */
-  private executeEat(ownerId: string, candidateId?: string): boolean {
+  private executeEat(ownerId: string, candidateId?: string, onCommitted?: () => void): boolean {
     const operationDeps = this.ops.buildOperationExecutorDeps();
     const ok = this.gameSession.executeEat(
       {
@@ -3278,7 +3406,10 @@ export class FourColorGameRoom extends Room<{ state: GameState }> {
           }
           const before = [...(this.playerHands.get(ownerIdArg) ?? [])];
           const result = tryExecuteChi(operationDeps, ownerIdArg, pendingCard, candidateId);
-          if (result.ok) this.recordMeld(ownerIdArg, pendingCard, before);
+          if (result.ok) {
+            onCommitted?.();
+            this.recordMeld(ownerIdArg, pendingCard, before);
+          }
           if (result.ok && pendingCard.source === "upper" && this.pendingResponse) {
             const sourceOwnerId = String(this.state.pollOriginPlayerId || this.pendingResponse.ownerId || "");
             this.ops.consumePendingDiscard(sourceOwnerId, pendingCard);
@@ -3312,7 +3443,7 @@ export class FourColorGameRoom extends Room<{ state: GameState }> {
       return false;
     }
     this.ops.pushExposedGroup(ownerId, [pending.card], true, "chi");
-    this.recordMeld(ownerId, pending.card, []);
+    this.recordMeld(ownerId, pending.card, [], "meld", "FORCE_TAKE");
     this.state.lastAction = `${ownerId} FORCE_TAKE`;
     this.enterDiscardStage(ownerId, "FORCE_TAKE");
     this.traceStep("retain_pending_special", `owner=${ownerId} card=${this.formatTraceCard(pending.card)}`);
@@ -3385,7 +3516,6 @@ export class FourColorGameRoom extends Room<{ state: GameState }> {
 
   private buildRoundResultPlayers(winnerId: string | null, groups: string[]): RoundResultPlayer[] {
     const response = this.pendingResponse?.card;
-    const alreadyExposed = winnerId && this.state.players.get(winnerId)?.exposedArea.some((card) => card.id === response?.id);
     const players = buildRoundResultPlayersFlow(
       this.playerOrder,
       this.state.players,
@@ -3393,7 +3523,7 @@ export class FourColorGameRoom extends Room<{ state: GameState }> {
       (card) => this.ops.toPlainCard(card),
       winnerId,
       groups,
-      response && !alreadyExposed ? { ...response } : null,
+      response ? { ...response } : null,
     );
     return this.gameSession.settleRound(players);
   }
@@ -3402,49 +3532,20 @@ export class FourColorGameRoom extends Room<{ state: GameState }> {
     return this.deck.slice(0, 8).map((card) => ({ ...card }));
   }
 
-  private removeCardsByIdFromHand(hand: Card[], cardIds: string[]): Card[] {
-    if (!cardIds.length) {
-      return [...hand];
-    }
-    const wanted = new Set(cardIds);
-    return hand.filter((card) => !wanted.has(card.id));
-  }
-
   private preservesDeclaredKongsAfterAction(
     seatId: string,
     action: "kai" | "peng" | "chi",
     pendingCard: Card,
     candidateId?: string,
   ): boolean {
-    const player = this.state.players.get(seatId);
-    const declaredKongs = Number(player?.declaredKongs ?? 0);
-    const handNoPending = this.ops.getHandWithoutPending(seatId, pendingCard);
-    if (action === "kai") {
-      const picked = buildKaiCandidates(handNoPending, pendingCard, this.ops.getWildcardPoolCards(seatId)).find(
-        (item) => item.candidate.id === candidateId,
-      );
-      if (!picked) {
-        return false;
-      }
-      const nextHand = this.removeCardsByIdFromHand(handNoPending, picked.plan.handCards.map((card) => card.id));
-      return countHiddenKans(nextHand) >= Math.max(0, declaredKongs - 1);
-    }
-    if (action === "peng") {
-      const picked = buildPengCandidates(handNoPending, pendingCard).find((item) => item.candidate.id === candidateId);
-      if (!picked) {
-        return false;
-      }
-      const nextHand = this.removeCardsByIdFromHand(handNoPending, picked.plan.handCards.map((card) => card.id));
-      return countHiddenKans(nextHand) >= declaredKongs;
-    }
-    const picked = buildChiCandidates(handNoPending, pendingCard, this.ops.getWildcardPoolCards(seatId)).find(
-      (item) => item.candidate.id === candidateId,
+    return this.gameSession.canCompleteMeld(
+      this.ops.getHandWithoutPending(seatId, pendingCard),
+      pendingCard,
+      this.ops.getWildcardPoolCards(seatId),
+      this.state.players.get(seatId)?.declaredKongs ?? 0,
+      action,
+      candidateId,
     );
-    if (!picked) {
-      return false;
-    }
-    const nextHand = this.removeCardsByIdFromHand(handNoPending, picked.plan.handCards.map((card) => card.id));
-    return countHiddenKans(nextHand) >= declaredKongs;
   }
 
   private consumeDeclaredKongForKai(seatId: string): void {
@@ -3479,7 +3580,7 @@ export class FourColorGameRoom extends Room<{ state: GameState }> {
         this.publicGeneralPool = [];
         this.dealerCard = null;
         this.dealerPickerId = null;
-        this.nextRoundSetup = null;
+        if (this.state.roomMode !== "match") this.nextRoundSetup = null;
         this.state.previousWinnerId = "";
         this.state.previousWinnerName = "";
         this.state.previousHuType = "";
@@ -3559,6 +3660,9 @@ export class FourColorGameRoom extends Room<{ state: GameState }> {
               scoringMode: this.state.scoringMode,
               roundNumber: this.state.completedRounds,
             };
+            if (this.state.roomMode === "match" && this.analyticsHumanCount() >= 2) {
+              this.scheduleMatchReplay(Date.now() + MATCH_REPLAY_CHOICE_MS);
+            }
             this.recordProductRound("round_complete", this.state.completedRounds);
             if (this.tutorial) this.tutorial.step = winnerId === this.tutorial.seatId ? "complete" : "retry";
             if (!this.tutorial) recordActiveGuestRoundResults(
@@ -3768,6 +3872,7 @@ export class FourColorGameRoom extends Room<{ state: GameState }> {
       phase: this.state.phase,
       serverNow: Date.now(),
       matchStartsAt: this.state.matchStartsAt,
+      matchReplayEndsAt: this.state.matchReplayEndsAt,
       hostPlayerId: this.state.hostPlayerId,
       dealerId: this.state.dealerId,
       dealerPickerId: this.state.dealerPickerId,
@@ -3818,6 +3923,7 @@ export class FourColorGameRoom extends Room<{ state: GameState }> {
           declaredReady: player.declaredReady,
           lobbyReady: player.lobbyReady,
           occupancyId: player.occupancyId,
+          settlementAccepted: player.settlementAccepted,
           isBot: player.isBot,
           isAutoPlay: player.isAutoPlay,
           isConfiguredBot: player.isConfiguredBot,
@@ -3952,6 +4058,7 @@ export class FourColorGameRoom extends Room<{ state: GameState }> {
     void this.setMetadata({
       phase: this.state.phase,
       roomMode: this.state.roomMode,
+      freshMatch: this.state.completedRounds === 0,
       matchOpen:
         this.state.roomMode === "match" &&
         this.state.phase === "waiting" &&
@@ -3969,12 +4076,19 @@ export class FourColorGameRoom extends Room<{ state: GameState }> {
     }
   }
 
-  private declareNoDiscardWin(ownerId: string, tag: string): void {
+  private finishWithoutDiscard(ownerId: string, tag: string): void {
+    if (!this.declareNoDiscardWin(ownerId, tag)) {
+      this.endRound(`${ownerId} DRAW_NO_DISCARD`);
+    }
+  }
+
+  private declareNoDiscardWin(ownerId: string, tag: string): boolean {
     const hand = this.playerHands.get(ownerId) ?? [];
-    if (this.gameSession.rules.enforceDeclaredKans && (!this.gameSession.rules.explainHand(hand).valid ||
-      countHiddenKans(hand) < (this.state.players.get(ownerId)?.declaredKongs ?? 0))) return;
+    const quota = this.state.players.get(ownerId)?.declaredKongs ?? 0;
+    if (!this.gameSession.canWinWithoutDiscard(hand, quota)) return false;
     this.traceStep("no_discard_win", `owner=${ownerId} tag=${tag}`);
     this.endRound(`${ownerId} HU`, ownerId, []);
+    return true;
   }
 
   /**
@@ -4224,6 +4338,10 @@ export class FourColorGameRoom extends Room<{ state: GameState }> {
   }
 
   private tickBots(): void {
+    if (this.state.phase === "declaring" && this.declareIntroTimer) {
+      this.broadcastAvailableActions();
+      return;
+    }
     if (this.waitForPresentation()) return;
     if (this.pendingPresentationEnd) {
       const end = this.pendingPresentationEnd;
@@ -4232,6 +4350,14 @@ export class FourColorGameRoom extends Room<{ state: GameState }> {
       return;
     }
     const pending = this.pendingResponse;
+    // The collective result is final during the delayed local handoff. A
+    // reconnect or autoplay toggle may cancel the timer and change lastAction.
+    if (pending && this.state.phase === "playing" && this.state.responsePhase === "collective" &&
+        pending.collectiveResolved) {
+      this.clearCollectiveTimer();
+      this.enterOwnerLocalPhaseAfterNoResponse(pending.ownerId);
+      return;
+    }
     const plan = this.gameSession.planBots({
       hasPending: !!pending,
       phase: this.state.phase,
@@ -4253,6 +4379,12 @@ export class FourColorGameRoom extends Room<{ state: GameState }> {
       return;
     }
     if (plan === "schedule_bot_collective") {
+      // Taking over after a confirmed Pass must not replace that choice.
+      if (this.collectiveResponderId && pending?.collectives.has(this.collectiveResponderId)) {
+        this.scheduleCollectiveTimeout(undefined, true);
+        this.broadcastAvailableActions();
+        return;
+      }
       this.clearCollectiveTimer();
       this.scheduleBotStep();
       this.broadcastAvailableActions();
@@ -4382,6 +4514,12 @@ export class FourColorGameRoom extends Room<{ state: GameState }> {
       this.responseDecisionWindowId += 1;
     }
     const decisionSeatId = isCollectivePhase ? this.collectiveResponderId ?? "" : this.pendingResponse?.ownerId ?? "";
+    // A practice poll has no shared deadline. While the human reconnects,
+    // takeover owns the grace period; a zero-length poll must not auto-pass.
+    if (isCollectivePhase && this.state.roomMode === "practice" && decisionSeatId &&
+        !this.state.players.get(decisionSeatId)?.connected && !this.botIds.has(decisionSeatId)) {
+      return;
+    }
     if (decisionSeatId && this.isPracticeDecisionUntimed(decisionSeatId)) {
       this.responseTimerTotalMs = 0;
       this.state.responseEndsAt = 0;
@@ -4414,10 +4552,13 @@ export class FourColorGameRoom extends Room<{ state: GameState }> {
           return;
         }
         // 共享窗口到点后一次性补齐未响应座位，不能再逐家各开 30 秒。
-        // 本轮尚未表态的座位统一记为“过”；吃和抓只在随后新开的本地阶段选择。
+        // 真人可能占住整个隐私窗口，排在其后的机器人尚未轮到。这里只补真人
+        // 超时的过，机器人使用与正常轮询相同的候选与策略，最后统一裁决。
         for (const seatId of this.collectiveQueue) {
           if (!pending.collectives.has(seatId)) {
-            pending.collectives.set(seatId, { action: "pass" });
+            pending.collectives.set(seatId, this.botIds.has(seatId)
+              ? this.chooseBotResponse(seatId, pending.card, this.getAvailableActions(seatId, true))
+              : { action: "pass" });
           }
         }
         this.collectiveCursor = this.collectiveQueue.length;
@@ -4510,6 +4651,10 @@ export class FourColorGameRoom extends Room<{ state: GameState }> {
    */
   private scheduleBotStep(): void {
     const isCollective = this.state.responsePhase === "collective";
+    if (isCollective && this.state.roomMode === "practice") {
+      this.runBotStepNow();
+      return;
+    }
     const minDelayMs = isCollective ? this.botCollectiveThinkMinMs : this.botThinkMinMs;
     const maxDelayMs = isCollective ? this.botCollectiveThinkMaxMs : this.botThinkMaxMs;
     if (maxDelayMs <= 0) {
@@ -4537,6 +4682,16 @@ export class FourColorGameRoom extends Room<{ state: GameState }> {
     return minDelayMs + Math.floor(Math.random() * (maxDelayMs - minDelayMs + 1));
   }
 
+  private chooseBotResponse(seatId: string, pendingCard: Card, actions: AvailableActionEntry[]) {
+    return this.gameSession.chooseBotAction({
+      hand: this.playerHands.get(seatId) ?? [],
+      pendingCard,
+      actions,
+      visibleCards: this.buildBotVisibleCards(),
+      strength: this.state.players.get(seatId)?.botStrength ?? 50,
+    });
+  }
+
   /**
    * 作用：立即执行一次机器人动作。
    * 关键输入/输出：无入参；输出无返回值。
@@ -4559,14 +4714,7 @@ export class FourColorGameRoom extends Room<{ state: GameState }> {
       isBot: (seatId) => this.botIds.has(seatId),
       awaitingDiscardOwnerId: this.awaitingDiscardOwnerId,
       getAvailableActions: (seatId) => this.getAvailableActions(seatId),
-      chooseAction: (seatId, actions) =>
-        this.gameSession.chooseBotAction({
-          hand: this.playerHands.get(seatId) ?? [],
-          pendingCard: pending.card,
-          actions,
-          visibleCards: this.buildBotVisibleCards(),
-          strength: this.state.players.get(seatId)?.botStrength ?? 50,
-        }),
+      chooseAction: (seatId, actions) => this.chooseBotResponse(seatId, pending.card, actions),
       chooseDiscardCardId: (seatId) =>
         this.gameSession.chooseBotDiscard({
           hand: this.playerHands.get(seatId) ?? [],

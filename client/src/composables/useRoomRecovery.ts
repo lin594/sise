@@ -19,12 +19,13 @@ type RecoveryOptions = Pick<Room, "state" | "connected" | "connect" | "retryConn
   nicknameHistoryAtBoot: string[];
   generateRandomNickname: () => string;
   enterLobby: () => Promise<void>;
+  resumeOfflinePractice: (name: string) => boolean;
   privateHandSynchronized: Readonly<Ref<boolean>>;
   returnToModeSelectionFromRoom: () => Promise<void>;
 };
 
 /** Saved-seat entry, recovery messaging, cancellation and authority-based recovery metrics. */
-export function useRoomRecovery({ state, connected, connect, retryConnection, connectionState, joinError, acceptedStateRevision, mySeatId, entryName, entryInviteRoomId, enteredFrontLobby, enteringLobby, restoringStoredSession, joiningFriendInvite, startingRoomMode, globalError, nicknameHistory, storedEntryNameAtBoot, nicknameHistoryAtBoot, generateRandomNickname, enterLobby, privateHandSynchronized, returnToModeSelectionFromRoom }: RecoveryOptions) {
+export function useRoomRecovery({ state, connected, connect, retryConnection, connectionState, joinError, acceptedStateRevision, mySeatId, entryName, entryInviteRoomId, enteredFrontLobby, enteringLobby, restoringStoredSession, joiningFriendInvite, startingRoomMode, globalError, nicknameHistory, storedEntryNameAtBoot, nicknameHistoryAtBoot, generateRandomNickname, enterLobby, resumeOfflinePractice, privateHandSynchronized, returnToModeSelectionFromRoom }: RecoveryOptions) {
   const confirmingResumeAbandon = ref(false);
   const syncExitButtonRef = ref<HTMLButtonElement | null>(null);
   const resumeAbandonDialogRef = ref<HTMLElement | null>(null);
@@ -97,6 +98,11 @@ export function useRoomRecovery({ state, connected, connect, retryConnection, co
       return;
     }
     entryName.value = entryName.value.trim() || nicknameHistory.value[0] || generateRandomNickname();
+    if (!entryInviteRoomId.value && new URLSearchParams(window.location.search).get("new") !== "1"
+      && resumeOfflinePractice(entryName.value)) {
+      enteredFrontLobby.value = true;
+      return;
+    }
     if (entryInviteRoomId.value && !storedEntryNameAtBoot && nicknameHistoryAtBoot.length === 0) return;
     await enterLobby();
   }
