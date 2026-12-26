@@ -42,6 +42,7 @@ const HTTP_URL = BACKEND_HTTP_URL;
 const MAX_RECONNECT_DELAY_MS = 15000;
 const RESTORED_NOTICE_MS = 6000;
 const ACTION_RECEIPT_WAIT_MS = 2500;
+const ACTION_STATE_WAIT_MS = 4000;
 const ACTION_REJECTED_VISIBLE_MS = 3600;
 const CONNECTION_PROBE_INTERVAL_MS = 4000;
 const CONNECTION_PROBE_TIMEOUT_MS = 7000;
@@ -455,6 +456,13 @@ function actionCardLabel(action: string, snapshot?: RoomStateSnapshot): string {
     return "";
   }
   const { actionKey } = parseActionDescriptor(action);
+  // A completed meld has already cleared both response targets. Only the
+  // incoming public card of this exact event belongs in the history entry.
+  const latest = snapshot.tableTransitions?.at(-1);
+  if (latest?.kind === "meld" && latest.action === action) {
+    const incoming = latest.moves.find(move => move.from.zone === "center" || move.from.zone === "flow");
+    if (incoming) return getCardAccessibleText(incoming.card);
+  }
   const card = ["DEALER", "DEALER_PICK", "DEALER_CARD"].includes(actionKey)
     ? snapshot.dealerCard
     : [
@@ -831,6 +839,21 @@ export function useRoom(playerName = "Player") {
   function showActionFeedback(feedback: ActionFeedback, visibleMs = 0): void {
     clearActionFeedbackTimer();
     actionFeedback.value = feedback;
+    if (feedback.status === "received") {
+      // A receipt alone must not lock the same decision indefinitely if the
+      // subsequent private snapshot was lost. Never resend the action here.
+      actionFeedbackTimer = window.setTimeout(() => {
+        actionFeedbackTimer = null;
+        if (actionFeedback.value?.status !== "received" ||
+            actionFeedback.value.decisionKey !== feedback.decisionKey) return;
+        actionFeedback.value = null;
+        if (decisionTimer.value.decisionKey === feedback.decisionKey) {
+          requestSyncState("action_received_timeout");
+          void fetchPrivateState("action_received_timeout");
+        }
+      }, ACTION_STATE_WAIT_MS);
+      return;
+    }
     if (visibleMs <= 0) {
       return;
     }
@@ -840,9 +863,7 @@ export function useRoom(playerName = "Player") {
         actionFeedback.value?.status === feedback.status &&
         actionFeedback.value.decisionKey === feedback.decisionKey
       ) {
-        actionFeedback.value = feedback.status === "received"
-          ? { ...feedback, visible: false }
-          : null;
+        actionFeedback.value = null;
       }
     }, visibleMs);
   }
@@ -2291,28 +2312,27 @@ export function useRoom(playerName = "Player") {
     }
   }
 
-  function sendDiscardCard(cardId: string) {
+  function sendDiscardCard(cardId: string): boolean {
     if (offlinePractice) {
-      if (offlineInputLocked()) return;
-      if (cardId && offlinePractice.discard(cardId)) {
-        clearActionFeedback();
-        applyOfflinePracticeView();
-        scheduleOfflineAutomation();
-      }
-      return;
+      if (offlineInputLocked() || !cardId || !offlinePractice.discard(cardId)) return false;
+      clearActionFeedback();
+      applyOfflinePracticeView();
+      scheduleOfflineAutomation();
+      return true;
     }
     if (!room.value || !cardId) {
-      return;
+      return false;
     }
     const decisionKey = decisionTimer.value.decisionKey;
     if (actionSubmissionLocked(decisionKey)) {
-      return;
+      return false;
     }
     if (safeRoomSend("discard_card", { cardId, ...(decisionKey ? { decisionKey } : {}) })) {
       beginActionSubmission(decisionKey);
-    } else {
-      reportUnsentAction(decisionKey);
+      return true;
     }
+    reportUnsentAction(decisionKey);
+    return false;
   }
 
   function declareFish(fishCardIds: string[]) {

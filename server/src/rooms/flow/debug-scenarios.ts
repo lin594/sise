@@ -58,7 +58,7 @@ export function applyDebugScenario(context: DebugScenarioContext, seatId: string
     context.state.activeResponderId = "";
   };
 
-  if (scenario === "protected_kan_discard") {
+  if (scenario === "protected_kan_discard" || scenario === "protected_kan_wait") {
     for (const id of context.playerOrder) {
       const seat = context.state.players.get(id)!;
       seat.exposedArea.clear(); seat.exposedGroupSizes.clear(); seat.exposedGroupKinds.clear();
@@ -70,7 +70,17 @@ export function applyDebugScenario(context: DebugScenarioContext, seatId: string
     add("legal-discard", "white", "shi");
     context.state.phase = "playing";
     context.updatePublicHandCounts();
-    context.enterDiscardStage(seatId, "DEBUG_KAN");
+    if (scenario === "protected_kan_wait") {
+      const other = context.getNextPlayerId(seatId);
+      context.setPendingResponse(null);
+      context.state.responsePhase = "local_draw";
+      context.state.currentPlayerId = other;
+      context.state.currentTurnPlayerId = other;
+      context.state.lastAction = `DEBUG: protected_kan_wait#${seq}`;
+      context.syncAllPrivateHands();
+    } else {
+      context.enterDiscardStage(seatId, "DEBUG_KAN");
+    }
     context.broadcastAvailableActions();
     return true;
   }
@@ -308,6 +318,33 @@ export function applyDebugScenario(context: DebugScenarioContext, seatId: string
     context.state.currentTurnPlayerId = ownerId;
     context.state.pollOriginPlayerId = ownerId;
     context.setResponseCard(context.getPendingResponse()!.card, "draw");
+    context.state.lastAction = `DEBUG: ${scenario}#${seq}`;
+  } else if (scenario === "chi_before_kai" || scenario === "chi_before_peng") {
+    const kai = scenario === "chi_before_kai";
+    const self = context.playerOrder.indexOf(seatId);
+    const origin = context.playerOrder[(self + context.playerOrder.length - 1) % context.playerOrder.length]!;
+    for (const id of context.playerOrder) {
+      const seat = context.state.players.get(id)!;
+      seat.declaredKongs = id === seatId && kai ? 1 : 0;
+      seat.exposedArea.clear(); seat.exposedGroupSizes.clear(); seat.exposedGroupKinds.clear();
+      seat.fishArea.clear(); seat.generalArea.clear(); seat.discardPile.clear();
+      if (id !== seatId) context.playerHands.set(id, [{ id: `idle-${id}`, color: "green", type: "shi" }]);
+    }
+    for (let i = 0; i < (kai ? 3 : 2); i++) add(`claim-ju-${i}`, "red", "ju");
+    add("claim-ma", "red", "ma"); add("claim-pao", "red", "pao");
+    add("claim-ma-other", "red", "ma");
+    add("claim-shi", "red", "shi"); add("claim-yellow-shi", "yellow", "shi");
+    add("claim-white-shi", "white", "shi"); add("claim-xiang", "white", "xiang");
+    for (const color of ["yellow", "red", "green", "white"] as const) add(`claim-zu-${color}`, color, "zu");
+    const target: Card = { id: "claim-target", color: "red", type: "ju" };
+    context.state.publicDiscardPile.clear();
+    context.state.publicDiscardPile.push(context.toSchemaCard(target, false, "upper"));
+    context.state.players.get(origin)!.discardPile.push(context.toSchemaCard(target, false, "upper"));
+    context.setPendingResponse(createPendingResponse(origin, target, "upper"));
+    context.state.phase = "playing";
+    context.state.responsePhase = "collective";
+    context.state.pollOriginPlayerId = origin;
+    context.setResponseCard(target, "upper");
     context.state.lastAction = `DEBUG: ${scenario}#${seq}`;
   } else if (
     scenario === "chi_collective_confirm" ||
@@ -753,6 +790,8 @@ export function applyDebugScenario(context: DebugScenarioContext, seatId: string
     scenario === "early_collective_choice" ||
     scenario === "crowded_collective_actions" ||
     scenario === "chi_collective_zu4" ||
+    scenario === "chi_before_kai" ||
+    scenario === "chi_before_peng" ||
     scenario === "chi_collective_confirm" ||
     scenario === "chi_collective_only" ||
     scenario === "chi_collective_intercept_kai" ||
