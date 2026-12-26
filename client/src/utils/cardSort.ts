@@ -69,3 +69,49 @@ export function compareHandCard(a: Card, b: Card): number {
 export function sortHandCards(cards: Card[]): Card[] {
   return [...cards].sort(compareHandCard);
 }
+
+/** A visual arrangement only. Keep each physical id and leave the source hand untouched. */
+export function groupHandCards(hand: Card[]): { cards: Card[]; boundaries: Set<string> } {
+  const faces = new Map<string, Card[]>();
+  for (const card of sortHandCards(hand)) {
+    const key = `${card.color}:${card.type}`;
+    const copies = faces.get(key) ?? [];
+    copies.push(card);
+    faces.set(key, copies);
+  }
+  const cards: Card[] = [];
+  const boundaries = new Set<string>();
+  function append(group: Card[]) {
+    if (!group.length) return;
+    if (cards.length) boundaries.add(group[0]!.id);
+    cards.push(...group);
+  }
+
+  const piles = [...faces.values()];
+  append(piles.filter(pile => pile[0]!.color === "gold").flatMap(pile => pile.splice(0)));
+  for (const size of [4, 3]) {
+    for (const pile of piles) if (pile.length >= size) append(pile.splice(0));
+  }
+
+  const colors = Object.keys(COLOR_ORDER);
+  for (const color of colors) {
+    for (const family of [["jiang", "shi", "xiang"], ["ju", "ma", "pao"]]) {
+      const line = family.map(type => faces.get(`${color}:${type}`) ?? []);
+      while (line.every(pile => pile.length)) append(line.map(pile => pile.shift()!));
+    }
+  }
+  const soldiers = colors.map(color => faces.get(`${color}:zu`) ?? []);
+  // With six soldiers, two different-color triples leave no stranded pair.
+  for (;;) {
+    const available = soldiers.filter(pile => pile.length);
+    if (available.length < 3) break;
+    const total = available.reduce((sum, pile) => sum + pile.length, 0);
+    const group = total === 6 && available.length === 4
+      ? available.sort((a, b) => b.length - a.length).slice(0, 3)
+      : available;
+    append(group.map(pile => pile.shift()!));
+  }
+  for (const pile of piles) if (pile.length === 2) append(pile.splice(0));
+  append(piles.flat());
+  return { cards, boundaries };
+}

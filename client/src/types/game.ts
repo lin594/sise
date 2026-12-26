@@ -38,6 +38,8 @@ export interface ListeningHints {
 
 export interface GameDisplayPreferences {
   seniorMode: boolean;
+  doubleClickDiscard: boolean;
+  seniorDoubleClickDiscard: boolean;
   skin: SkinId;
   tableLayout: TableLayoutId;
   handLayout: "adaptive" | "single" | "paged";

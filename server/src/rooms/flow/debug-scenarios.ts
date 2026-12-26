@@ -319,6 +319,22 @@ export function applyDebugScenario(context: DebugScenarioContext, seatId: string
     context.state.pollOriginPlayerId = ownerId;
     context.setResponseCard(context.getPendingResponse()!.card, "draw");
     context.state.lastAction = `DEBUG: ${scenario}#${seq}`;
+  } else if (scenario === "hu_upper_choice") {
+    const self = context.playerOrder.indexOf(seatId);
+    const origin = context.playerOrder[(self + context.playerOrder.length - 1) % context.playerOrder.length]!;
+    for (const id of context.playerOrder) {
+      context.state.players.get(id)!.declaredKongs = 0;
+      if (id !== seatId) context.playerHands.set(id, [{ id: `idle-${id}`, color: "green", type: "shi" }]);
+    }
+    add("hu-ju-1", "red", "ju"); add("hu-ju-2", "red", "ju");
+    add("hu-pair-1", "white", "shi"); add("hu-pair-2", "white", "shi");
+    const target: Card = { id: "hu-target", color: "red", type: "ju" };
+    context.setPendingResponse(createPendingResponse(origin, target, "upper"));
+    context.state.phase = "playing";
+    context.state.responsePhase = "collective";
+    context.state.pollOriginPlayerId = origin;
+    context.setResponseCard(target, "upper");
+    context.state.lastAction = `DEBUG: ${scenario}#${seq}`;
   } else if (scenario === "chi_before_kai" || scenario === "chi_before_peng") {
     const kai = scenario === "chi_before_kai";
     const self = context.playerOrder.indexOf(seatId);
@@ -790,6 +806,7 @@ export function applyDebugScenario(context: DebugScenarioContext, seatId: string
     scenario === "early_collective_choice" ||
     scenario === "crowded_collective_actions" ||
     scenario === "chi_collective_zu4" ||
+    scenario === "hu_upper_choice" ||
     scenario === "chi_before_kai" ||
     scenario === "chi_before_peng" ||
     scenario === "chi_collective_confirm" ||
