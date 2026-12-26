@@ -266,3 +266,42 @@ test("quick-match replay keeps opted-in seats while an opt-out can still review"
     await Promise.all(contexts.map((context) => context.close()));
   }
 });
+
+test("switching tables during replay fill avoids the old table while ordinary arrivals can join it", async ({ browser }) => {
+  const contexts = await Promise.all(Array.from({ length: 3 }, () => browser.newContext()));
+  try {
+    const [host, reviewer, newcomer] = await Promise.all(contexts.map(context => context.newPage()));
+    await Promise.all([
+      enterModeLobby(host, "留桌甲", "/?e2eDebug=1"),
+      enterModeLobby(reviewer, "换桌乙"),
+      enterModeLobby(newcomer, "补位丙"),
+    ]);
+    await host.getByTestId("mode-quick_match").click();
+    await expect(host.getByTestId("match-human-count")).toHaveText("真人 1 / 4");
+    const oldId = await host.evaluate(() => localStorage.getItem("four_room_id"));
+    expect(oldId).toBeTruthy();
+    await reviewer.getByTestId("mode-quick_match").click();
+    await expect(host.getByTestId("match-human-count")).toHaveText("真人 2 / 4");
+    await startLobbyAction(host);
+    await expect(host.getByTestId("game-board")).toBeVisible();
+    await applyDebugScenario(host, "settlement_hu");
+    await expect(reviewer.getByTestId("quick-continue")).toBeVisible();
+    await host.getByTestId("quick-continue").click();
+    await expect(host.getByTestId("match-human-count")).toHaveText("真人 1 / 4", { timeout: 15_000 });
+    await expect.poll(() => reviewer.evaluate(() => localStorage.getItem("four_room_id"))).toBeNull();
+
+    // The old table is open for four seconds. A normal arrival should fill it,
+    // while the reviewer explicitly switching tables must get a different room.
+    await newcomer.getByTestId("mode-quick_match").click();
+    await expect(host.getByTestId("match-human-count")).toHaveText("真人 2 / 4");
+    expect(await newcomer.evaluate(() => localStorage.getItem("four_room_id"))).toBe(oldId);
+    await reviewer.getByTestId("quick-rematch").click();
+    await expect(reviewer.getByTestId("match-human-count")).toHaveText("真人 1 / 4");
+    const newId = await reviewer.evaluate(() => localStorage.getItem("four_room_id"));
+    expect(newId).toBeTruthy();
+    expect(newId).not.toBe(oldId);
+    await expect(host.getByTestId("match-human-count")).toHaveText("真人 2 / 4");
+  } finally {
+    await Promise.all(contexts.map(context => context.close()));
+  }
+});

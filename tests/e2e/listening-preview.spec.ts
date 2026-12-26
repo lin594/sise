@@ -1,0 +1,46 @@
+import { expect, test } from "@playwright/test";
+import { finishDeclarationIfNeeded, startLobbyAction } from "./helpers/game";
+
+test.use({ hasTouch: true, isMobile: true });
+
+test("the seat stamp expires while a pinned wait preview stays until dismissed", async ({ page }, info) => {
+  await page.setViewportSize({ width: 375, height: 667 });
+  await page.goto("/?e2eDebug=1");
+  await startLobbyAction(page);
+  await finishDeclarationIfNeeded(page);
+  await page.evaluate(() => (window as any).__siseLocalTest.setupScenario("chi_unique_jsx"));
+  await expect(page.getByTestId("hand-card-post-yellow-shi")).toBeVisible();
+  await page.getByTestId("action-chi").tap();
+  const stamp = page.getByTestId("player-self").getByTestId("seat-stamp");
+  await expect(stamp).toHaveText("吃");
+  const discard = page.getByTestId("discard-confirm");
+  await expect(discard).toBeVisible();
+  await expect(stamp).toHaveCount(0);
+  await expect(page.locator(".center-seat-action")).toHaveCount(0);
+  await page.getByTestId("hand-card-post-yellow-shi").tap();
+  const summary = page.getByTestId("listening-toggle");
+  await expect(summary).toContainText(/听.+剩\d张/);
+  for (const button of [summary, discard]) await expect(button).toBeInViewport({ ratio: 1 });
+  const details = page.getByTestId("listening-details");
+  await details.getByRole("button").tap();
+  await summary.tap();
+  await page.waitForTimeout(5500);
+  await expect(details).toBeVisible();
+  await page.screenshot({ path: info.outputPath("wait-preview.png"), mask: [page.locator(".seat-name")] });
+  await page.keyboard.press("Escape");
+  await expect(details).toHaveCount(0);
+  await expect(summary).toBeFocused();
+  await page.setViewportSize({ width: 568, height: 320 });
+  await expect(summary).toBeInViewport({ ratio: 1 });
+  await page.getByTestId("game-settings").tap();
+  await page.getByTestId("settings-category-assist").tap();
+  const setting = page.getByTestId("show-listening");
+  await expect(setting).toHaveAttribute("aria-checked", "true");
+  await setting.tap();
+  await expect(summary).toHaveCount(0);
+  await expect(page.getByTestId("listening-mark")).toHaveCount(0);
+  await setting.tap();
+  await page.keyboard.press("Escape");
+  await expect(summary).toBeVisible();
+  await expect(discard).toBeEnabled();
+});

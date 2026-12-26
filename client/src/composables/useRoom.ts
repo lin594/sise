@@ -42,6 +42,9 @@ const HTTP_URL = BACKEND_HTTP_URL;
 const MAX_RECONNECT_DELAY_MS = 15000;
 const RESTORED_NOTICE_MS = 6000;
 const ACTION_RECEIPT_WAIT_MS = 2500;
+const ACTION_SLOW_MS = 1200;
+const ACTION_PROBE_TIMEOUT_MS = 2000;
+const ACTION_STATE_WAIT_MS = 4000;
 const ACTION_REJECTED_VISIBLE_MS = 3600;
 const CONNECTION_PROBE_INTERVAL_MS = 4000;
 const CONNECTION_PROBE_TIMEOUT_MS = 7000;
@@ -92,6 +95,7 @@ type ConnectOptions = {
   reconnecting?: boolean;
   preserveState?: boolean;
   matchmaking?: boolean;
+  freshMatch?: true;
   exposeRoomIdInUrl?: boolean;
 };
 
@@ -458,6 +462,13 @@ function actionCardLabel(action: string, snapshot?: RoomStateSnapshot): string {
     return "";
   }
   const { actionKey } = parseActionDescriptor(action);
+  // A completed meld has already cleared both response targets. Only the
+  // incoming public card of this exact event belongs in the history entry.
+  const latest = snapshot.tableTransitions?.at(-1);
+  if (latest?.kind === "meld" && latest.action === action) {
+    const incoming = latest.moves.find(move => move.from.zone === "center" || move.from.zone === "flow");
+    if (incoming) return getCardAccessibleText(incoming.card);
+  }
   const card = ["DEALER", "DEALER_PICK", "DEALER_CARD"].includes(actionKey)
     ? snapshot.dealerCard
     : [
@@ -643,6 +654,7 @@ export function useRoom(playerName = "Player") {
   let reconnectAttempts = 0;
   let suppressReconnect = false;
   let actionFeedbackTimer: number | null = null;
+  let slowActionTimer: number | null = null;
   let offlinePractice: OfflinePracticeSession | null = null;
   let offlineAutomationGeneration = 0;
   let offlineAutomationTimer: number | null = null;
@@ -820,6 +832,10 @@ export function useRoom(playerName = "Player") {
   }
 
   function clearActionFeedbackTimer(): void {
+    if (slowActionTimer !== null) {
+      window.clearTimeout(slowActionTimer);
+      slowActionTimer = null;
+    }
     if (actionFeedbackTimer !== null) {
       window.clearTimeout(actionFeedbackTimer);
       actionFeedbackTimer = null;
@@ -834,6 +850,21 @@ export function useRoom(playerName = "Player") {
   function showActionFeedback(feedback: ActionFeedback, visibleMs = 0): void {
     clearActionFeedbackTimer();
     actionFeedback.value = feedback;
+    if (feedback.status === "received") {
+      // A receipt alone must not lock the same decision indefinitely if the
+      // subsequent private snapshot was lost. Never resend the action here.
+      actionFeedbackTimer = window.setTimeout(() => {
+        actionFeedbackTimer = null;
+        if (actionFeedback.value?.status !== "received" ||
+            actionFeedback.value.decisionKey !== feedback.decisionKey) return;
+        actionFeedback.value = null;
+        if (decisionTimer.value.decisionKey === feedback.decisionKey) {
+          requestSyncState("action_received_timeout");
+          void fetchPrivateState("action_received_timeout");
+        }
+      }, ACTION_STATE_WAIT_MS);
+      return;
+    }
     if (visibleMs <= 0) {
       return;
     }
@@ -843,9 +874,7 @@ export function useRoom(playerName = "Player") {
         actionFeedback.value?.status === feedback.status &&
         actionFeedback.value.decisionKey === feedback.decisionKey
       ) {
-        actionFeedback.value = feedback.status === "received"
-          ? { ...feedback, visible: false }
-          : null;
+        actionFeedback.value = null;
       }
     }, visibleMs);
   }
@@ -857,6 +886,17 @@ export function useRoom(playerName = "Player") {
       decisionKey,
       visible: false,
     });
+    const targetRoom = room.value;
+    slowActionTimer = window.setTimeout(() => {
+      slowActionTimer = null;
+      const pending = actionFeedback.value;
+      if (!targetRoom || room.value !== targetRoom || !connected.value ||
+          pending?.status !== "pending" || pending.decisionKey !== decisionKey ||
+          decisionTimer.value.decisionKey !== decisionKey || document.visibilityState !== "visible") return;
+      // Keep both the original receipt deadline and the submission lock.
+      actionFeedback.value = { ...pending, message: "网络较慢，正在确认操作…", visible: true };
+      sendConnectionProbe(targetRoom, ACTION_PROBE_TIMEOUT_MS);
+    }, ACTION_SLOW_MS);
     actionFeedbackTimer = window.setTimeout(() => {
       actionFeedbackTimer = null;
       if (actionFeedback.value?.status !== "pending" || actionFeedback.value.decisionKey !== decisionKey) {
@@ -958,14 +998,18 @@ export function useRoom(playerName = "Player") {
     scheduleReconnect(reason, true);
   }
 
-  function sendConnectionProbe(targetRoom: Room) {
+  function sendConnectionProbe(targetRoom: Room, timeoutMs = CONNECTION_PROBE_TIMEOUT_MS) {
     if (
       room.value !== targetRoom ||
       !connected.value ||
-      document.visibilityState !== "visible" ||
-      connectionProbeTimeout !== null
+      document.visibilityState !== "visible"
     ) {
       return;
+    }
+    if (connectionProbeTimeout !== null) {
+      if (timeoutMs === CONNECTION_PROBE_TIMEOUT_MS) return;
+      // Replace a periodic probe with a fresh nonce and the shorter action deadline.
+      clearPendingConnectionProbe();
     }
     const nonce = ++nextConnectionProbeNonce;
     pendingConnectionProbeNonce = nonce;
@@ -981,7 +1025,7 @@ export function useRoom(playerName = "Player") {
       }
       pendingConnectionProbeNonce = 0;
       failStaleConnection(targetRoom, "connection_probe_timeout");
-    }, CONNECTION_PROBE_TIMEOUT_MS);
+    }, timeoutMs);
   }
 
   function startConnectionProbes(targetRoom: Room) {
@@ -1062,7 +1106,7 @@ export function useRoom(playerName = "Player") {
     }
   }
 
-  function scheduleReconnect(reason: string, immediate = false) {
+  function scheduleReconnect(reason: string, immediate = false, tryWhileOffline = false) {
     if (suppressReconnect) {
       return;
     }
@@ -1072,6 +1116,7 @@ export function useRoom(playerName = "Player") {
     const roomId = activeRoomId.value.trim();
     const token = playerToken.value.trim();
     const name = localPlayerName.value.trim();
+    clearActionFeedback();
     if (!roomId || !token || !name) {
       clearConnectionProbeTimers();
       connected.value = false;
@@ -1081,7 +1126,7 @@ export function useRoom(playerName = "Player") {
     clearConnectionProbeTimers();
     connected.value = false;
     clearRestoredNoticeTimer();
-    if (!navigator.onLine) {
+    if (!tryWhileOffline && !navigator.onLine) {
       connectionState.value = "offline";
       joinError.value = "网络已断开，联网后会自动恢复牌局。";
       return;
@@ -1096,7 +1141,7 @@ export function useRoom(playerName = "Player") {
       if (suppressReconnect) {
         return;
       }
-      if (!navigator.onLine) {
+      if (!tryWhileOffline && !navigator.onLine) {
         connectionState.value = "offline";
         joinError.value = "网络已断开，联网后会自动恢复牌局。";
         return;
@@ -1124,7 +1169,9 @@ export function useRoom(playerName = "Player") {
       return;
     }
     clearReconnectTimer();
-    scheduleReconnect("manual_retry", true);
+    // WebViews may lag behind the real network. Allow one manual attempt,
+    // then return to ordinary offline handling if the request fails.
+    scheduleReconnect("manual_retry", true, true);
   }
 
   function handleBrowserOffline() {
@@ -1143,7 +1190,7 @@ export function useRoom(playerName = "Player") {
 
   function handleBrowserOnline() {
     if (offlinePractice) return;
-    if (suppressReconnect || connected.value || !activeRoomId.value || !playerToken.value) {
+    if (suppressReconnect || connected.value || !navigator.onLine || !activeRoomId.value || !playerToken.value) {
       return;
     }
     retryConnection();
@@ -1803,6 +1850,7 @@ export function useRoom(playerName = "Player") {
             reconnecting: Boolean(options?.reconnecting),
             preserveState: Boolean(options?.preserveState),
             matchmaking: Boolean(options?.matchmaking),
+            freshMatch: options?.freshMatch,
             exposeRoomIdInUrl: Boolean(options?.exposeRoomIdInUrl),
           };
     const forceNew = Boolean(resolvedOptions.forceNew || query.get("new") === "1");
@@ -1883,6 +1931,8 @@ export function useRoom(playerName = "Player") {
               analyticsVisitId: productVisitId(),
               roomMode: "match",
               matchOpen: true,
+              // Omitting this filter lets ordinary arrivals fill replay seats.
+              ...(resolvedOptions.freshMatch ? { freshMatch: true } : {}),
             })
           : await client.joinById(initialRoomId, {
               name: desiredName,
@@ -2318,28 +2368,27 @@ export function useRoom(playerName = "Player") {
     }
   }
 
-  function sendDiscardCard(cardId: string) {
+  function sendDiscardCard(cardId: string): boolean {
     if (offlinePractice) {
-      if (offlineInputLocked()) return;
-      if (cardId && offlinePractice.discard(cardId)) {
-        clearActionFeedback();
-        applyOfflinePracticeView();
-        scheduleOfflineAutomation();
-      }
-      return;
+      if (offlineInputLocked() || !cardId || !offlinePractice.discard(cardId)) return false;
+      clearActionFeedback();
+      applyOfflinePracticeView();
+      scheduleOfflineAutomation();
+      return true;
     }
     if (!room.value || !cardId) {
-      return;
+      return false;
     }
     const decisionKey = decisionTimer.value.decisionKey;
     if (actionSubmissionLocked(decisionKey)) {
-      return;
+      return false;
     }
     if (safeRoomSend("discard_card", { cardId, ...(decisionKey ? { decisionKey } : {}) })) {
       beginActionSubmission(decisionKey);
-    } else {
-      reportUnsentAction(decisionKey);
+      return true;
     }
+    reportUnsentAction(decisionKey);
+    return false;
   }
 
   function declareFish(fishCardIds: string[]) {
@@ -2496,6 +2545,7 @@ export function useRoom(playerName = "Player") {
       return;
     }
     const departingRoom = room.value;
+    const finishedTutorial = Boolean(tutorial.value && state.value?.phase === "ended");
     const departingRoomId = targetRoomId.trim() || activeRoomId.value.trim() || pendingConnectionRoomId;
     suppressReconnect = true;
     activeConnectionSeq += 1;
@@ -2524,7 +2574,10 @@ export function useRoom(playerName = "Player") {
     url.searchParams.delete("new");
     window.history.replaceState(window.history.state, "", url.toString());
     if (departingRoom) {
-      await departingRoom.leave().catch(() => undefined);
+      const leave = departingRoom.leave().catch(() => undefined);
+      // The SDK waits for a server close frame. A finished tutorial must not
+      // block entry into a local game if the socket has gone half-open.
+      if (!finishedTutorial) await leave;
     }
   }
 

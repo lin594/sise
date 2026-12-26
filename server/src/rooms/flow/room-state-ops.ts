@@ -328,6 +328,12 @@ export class RoomStateOps {
     return false;
   }
 
+  clearResponseCard(): void {
+    this.state.responseCard = new CardSchema();
+    this.state.targetCard = new CardSchema();
+    this.state.isMoCard = false;
+  }
+
   /**
    * 作用：同步当前响应牌到 `responseCard/targetCard/isMoCard`。
    * 关键输入/输出：输入牌和来源，输出无返回值。

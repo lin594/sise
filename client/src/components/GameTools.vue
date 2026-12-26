@@ -297,6 +297,20 @@
         </div>
         </div>
         <div v-if="settingsPage === 'assist'">
+        <button class="setting-switch" type="button" role="switch" data-testid="show-listening"
+          :aria-checked="props.modelValue.showListening"
+          @click="emit('update:modelValue', { ...props.modelValue, showListening: !props.modelValue.showListening })">
+          <span><strong>听牌提示</strong><small>显示听牌标记和可见余量，点提示可查看所有等待牌</small></span>
+          <span class="switch-state" :class="{ active: props.modelValue.showListening }">{{ props.modelValue.showListening ? '开启' : '关闭' }}</span>
+        </button>
+        <button class="setting-switch" type="button" role="switch" data-testid="double-click-discard"
+          :aria-checked="props.modelValue[quickDiscardKey]"
+          @click="emit('update:modelValue', { ...props.modelValue, [quickDiscardKey]: !props.modelValue[quickDiscardKey] })">
+          <span><strong>双击手牌直接出牌</strong><small>仅限{{ props.modelValue.seniorMode ? "长辈版" : "普通版" }}，轮到你时快速连点同一张可出的牌即可打出</small></span>
+          <span class="switch-state" :class="{ active: props.modelValue[quickDiscardKey] }">
+            {{ props.modelValue[quickDiscardKey] ? '开启' : '关闭' }}
+          </span>
+        </button>
         <button class="setting-switch" type="button" role="switch" data-testid="context-hints-setting" :aria-checked="Boolean(props.contextHintsEnabled)" @click="emit('setContextHints', !props.contextHintsEnabled)"><span><strong>新手提示</strong><small>每个概念默认提示一次</small></span><span>{{ props.contextHintsEnabled ? '开启' : '关闭' }}</span></button>
         <button class="setting-switch" type="button" data-testid="context-hints-reset" @click="emit('resetContextHints')">重新学习：重置已读提示</button>
         <button
@@ -841,6 +855,9 @@ function setReduceMotion(reduceMotion: boolean): void {
 }
 
 const cardColorAssist = computed(() => props.modelValue.seniorMode || props.modelValue.showCardColorAssist);
+const quickDiscardKey = computed<"seniorDoubleClickDiscard" | "doubleClickDiscard">(
+  () => props.modelValue.seniorMode ? "seniorDoubleClickDiscard" : "doubleClickDiscard",
+);
 
 function setCardColorAssist(showCardColorAssist: boolean): void {
   emit("update:modelValue", { ...props.modelValue, showCardColorAssist });

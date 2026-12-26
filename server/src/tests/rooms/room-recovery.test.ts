@@ -325,3 +325,66 @@ test("recovery rejects an unknown RuleRef instead of silently changing rules", (
     /unknown or incompatible ruleset/,
   );
 });
+
+test("recovering a committed legacy three-card Chi repairs the meld and its presentation without replaying a choice", () => {
+  const source = createRecoverableRoom();
+  const player = source.state.players.get("seat_0");
+  player.exposedArea.unshift(schemaCard("pair-1", "red", "ma"), schemaCard("pair-2", "red", "ma"));
+  player.exposedArea.push(schemaCard("exposed-2", "green", "shi"), schemaCard("exposed-3", "green", "shi"));
+  player.exposedGroupSizes.unshift(2);
+  player.exposedGroupKinds.push("chi");
+  source.state.lastAction = "seat_0 CHI";
+  const meld = (id: number, cards: CardSchema[]) => ({
+    id, round: 1, kind: "meld", action: "seat_0 CHI", startsAt: 10, endsAt: 20,
+    moves: cards.map(card => ({ card, from: { zone: "hand", playerId: "seat_0" }, to: { zone: "meld", playerId: "seat_0" } })),
+  });
+  const cards = [...player.exposedArea];
+  source.state.tableTransitionsJson = JSON.stringify([meld(1, cards.slice(0, 2)), meld(2, cards.slice(2))]);
+  const snapshot = source.exportRecoverySnapshot(10_000);
+  snapshot.state.players.seat_0.visibleGroupScore = 0;
+  source.onDispose();
+
+  const restored = new FourColorGameRoom() as any;
+  restored.roomId = "temporary-id";
+  try {
+    restored.onCreate({ recoverySnapshot: snapshot });
+    const recovered = restored.state.players.get("seat_0");
+    assert.deepEqual([...recovered.exposedGroupKinds], ["chi", "peng"]);
+    assert.equal(recovered.visibleGroupScore, 1);
+    assert.equal(recovered.cumulativeScore, 12);
+    const view = restored.buildRoomSnapshot();
+    assert.deepEqual(view.players[0].exposedGroupSizes, [2, 3]);
+    assert.deepEqual(view.players[0].exposedGroupKinds, ["chi", "peng"]);
+    assert.deepEqual(view.players[0].exposedArea.map((card: CardSchema) => card.id), cards.map(card => card.id));
+    assert.equal(view.lastAction, "seat_0 PENG");
+    assert.deepEqual(view.tableTransitions.map((event: { action: string }) => event.action), ["seat_0 CHI", "seat_0 PENG"]);
+    assert.deepEqual([...restored.pendingResponse.collectives], [["seat_1", { action: "pass" }]]);
+    assert.deepEqual(restored.playerHands.get("seat_0"), source.playerHands.get("seat_0"));
+    assert.equal(restored.awaitingDiscardOwnerId, "seat_0");
+    assert.deepEqual(restored.exportRecoverySnapshot(11_000).state.players.seat_0.exposedGroupKinds, ["chi", "peng"]);
+    assert.deepEqual(snapshot.state.players.seat_0.exposedGroupKinds, ["chi", "chi"]);
+  } finally {
+    restored.onDispose();
+  }
+});
+
+test("recovering a settled legacy round never rewrites the recorded result or cumulative score", () => {
+  const source = createRecoverableRoom();
+  source.state.phase = "ended";
+  const player = source.state.players.get("seat_0");
+  player.exposedArea.push(schemaCard("exposed-2", "green", "shi"), schemaCard("exposed-3", "green", "shi"));
+  const result = { players: [{ clientId: "seat_0", cumulativeScore: 12, exposedGroupKinds: ["chi"] }] };
+  source.lastRoundResult = result;
+  const snapshot = source.exportRecoverySnapshot(10_000);
+  source.onDispose();
+
+  const restored = new FourColorGameRoom() as any;
+  restored.roomId = "temporary-id";
+  try {
+    restored.onCreate({ recoverySnapshot: snapshot });
+    assert.deepEqual(restored.buildRoomSnapshot().roundResult, result);
+    assert.equal(restored.state.players.get("seat_0").cumulativeScore, 12);
+  } finally {
+    restored.onDispose();
+  }
+});

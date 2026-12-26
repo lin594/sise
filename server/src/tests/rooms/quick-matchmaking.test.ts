@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { CloseCode } from "@colyseus/core";
+import { isPublicMatchmakingAllowed } from "../../http/public-matchmaking.js";
 import { FourColorGameRoom } from "../../rooms/GameRoom.js";
 import { GameState, PlayerState } from "../../schema/game-state.schema.js";
 
@@ -33,6 +34,7 @@ function createMatchRoom() {
     phase?: string;
     roomMode: string;
     matchOpen: boolean;
+    freshMatch: boolean;
     hostPlayerId?: string;
     occupiedSeats?: number;
   }> = [];
@@ -40,6 +42,7 @@ function createMatchRoom() {
     phase?: string;
     roomMode: string;
     matchOpen: boolean;
+    freshMatch: boolean;
     hostPlayerId?: string;
     occupiedSeats?: number;
   }) => {
@@ -136,6 +139,35 @@ test("quick-match countdown snapshots pair the deadline with server time", () =>
   room.clearMatchStartTimer();
 });
 
+test("quick rematches only request fresh tables and keep public creation restricted", () => {
+  const ordinary = { roomMode: "match", matchOpen: true };
+  const rematch = { ...ordinary, freshMatch: true };
+  assert.equal(isPublicMatchmakingAllowed("joinOrCreate", ordinary), true);
+  assert.equal(isPublicMatchmakingAllowed("joinOrCreate", rematch), true);
+  for (const freshMatch of [false, null, 1, "true", {}]) {
+    assert.equal(isPublicMatchmakingAllowed("joinOrCreate", { ...ordinary, freshMatch }), false);
+  }
+  assert.equal(isPublicMatchmakingAllowed("joinOrCreate", { ...rematch, hostKey: "invalid" }), false);
+  assert.equal(isPublicMatchmakingAllowed("create", rematch), false);
+  assert.equal(isPublicMatchmakingAllowed("join", rematch), false);
+});
+
+test("both matchmaking metadata writers keep replay seats open only to ordinary arrivals", () => {
+  const { room, metadata } = createMatchRoom();
+  room._listing = {};
+  addHuman(room, 0);
+  for (const completed of [0, 1, 2]) {
+    room.state.completedRounds = completed;
+    room.updateMatchOpen(true);
+    room.syncRoomMetadata();
+    assert.equal(metadata.length, 2);
+    for (const listing of metadata.splice(0)) {
+      assert.equal(listing.matchOpen, true);
+      assert.equal(listing.freshMatch, completed === 0);
+    }
+  }
+});
+
 test("settlement replay keeps accepted seats and rejects stale, duplicate or opted-out recoveries", () => {
   const { room } = createMatchRoom();
   for (const index of [0, 1, 2]) addHuman(room, index);
@@ -173,6 +205,9 @@ test("settlement replay keeps accepted seats and rejects stale, duplicate or opt
 
     room.onJoin(clientFor(2), { playerToken: "token-seat_2" });
     assert.deepEqual(closed, [4111, 4111]);
+    assert.equal(room.state.players.size, 2);
+    room.onJoin(clientFor(2), { playerToken: "new-token", matchOpen: true, freshMatch: true });
+    assert.deepEqual(closed, [4111, 4111, 4111]);
     assert.equal(room.state.players.size, 2);
     room.onJoin(clientFor(2), { name: "新来的牌友", playerToken: "new-token", matchOpen: true });
     assert.equal(room.state.players.get("seat_2").name, "新来的牌友");

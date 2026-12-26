@@ -1,6 +1,7 @@
 import { computed, nextTick, onUnmounted, ref, watch, type Ref } from "vue";
 import type { Card, RenderedCardMode, RoundResultPlayer } from "@/types/game";
 import type { useRoom } from "./useRoom";
+import { normalizeExposedGroupKinds } from "@game-core/exposed-kind";
 import { getCardLabelText } from "@/utils/cardText";
 import { beginProductMode, trackProductEvent } from "@/utils/productAnalytics";
 
@@ -123,9 +124,11 @@ export function useSettlement({ state, huResult, roundResult, players, mySeatId,
 
   function splitExposedGroupsWithKinds(cards: Card[], sizes: number[], kinds: string[]): Array<{ cards: Card[]; kind: string }> {
     const groups = splitCardGroups(cards, sizes);
+    // Saved receipts may predate the server-side correction. Never recompute points here.
+    const publicKinds = normalizeExposedGroupKinds(cards, sizes.length ? sizes : [cards.length], kinds);
     return groups.map((group, index) => ({
       cards: group,
-      kind: kinds[index] ?? "",
+      kind: publicKinds[index] ?? "",
     }));
   }
 
@@ -635,6 +638,7 @@ export function useSettlement({ state, huResult, roundResult, players, mySeatId,
         nameOverride: nickname,
         forceNew: true,
         matchmaking: true,
+        freshMatch: true,
       });
       if (!ok) {
         throw new Error(joinError.value || "暂时无法重新配桌，请稍后再试。");

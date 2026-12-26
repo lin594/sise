@@ -2,6 +2,7 @@ import type { MapSchema } from "@colyseus/schema";
 import { CardSchema, GameState, PlayerState } from "../../schema/game-state.schema.js";
 import { explainHu, explainHand } from "../../rules/hu.js";
 import type { Card } from "../../rules/types.js";
+import { normalizeExposedGroupKinds } from "../../game-core/exposed-kind.js";
 import { normalizeName } from "./support.js";
 export {
   buildDeclarationSelection,
@@ -1031,15 +1032,8 @@ function classifyExposedGroupByKind(cards: Card[], kind: string): SettlementGrou
     }
     return [detailFromKey("Quad", cards)];
   }
-  if (normalizedKind === "peng" || (!normalizedKind && isSameFaceGroup(cards) && cards.length === 3 && head.type !== "jiang" && head.color !== "gold")) {
-    return [
-      {
-        key: "Peng",
-        label: `${cardShortLabel(head)}碰`,
-        unit: scoreUnitForKey("Peng"),
-        cards,
-      },
-    ];
+  if (normalizedKind === "peng") {
+    return [detailFromKey("Peng", cards)];
   }
   return classifyChiLikeGroup(cards);
 }
@@ -1106,12 +1100,11 @@ export function calculateVisibleGroupScore(player: Pick<
     type: card.type as Card["type"],
     source: card.source === "draw" ? "draw" : "upper",
   });
+  const cards = Array.from(player.exposedArea, toCard);
+  const sizes = Array.from(player.exposedGroupSizes);
+  const kinds = normalizeExposedGroupKinds(cards, sizes, Array.from(player.exposedGroupKinds));
   const details = [
-    ...buildExposedVisibleGroupDetails(
-      Array.from(player.exposedArea, toCard),
-      Array.from(player.exposedGroupSizes),
-      Array.from(player.exposedGroupKinds),
-    ),
+    ...buildExposedVisibleGroupDetails(cards, sizes, kinds),
     ...buildGeneralGroupDetails(Array.from(player.generalArea, toCard)),
     ...buildFishGroupDetails(Array.from(player.fishArea, toCard)),
   ];
@@ -1564,31 +1557,36 @@ export function buildRoundResultPlayers(
     const hand = playerHands.get(seatId) ?? [];
     const exposedArea = [...(player?.exposedArea ?? [])].map((card) => toPlainCard(card));
     const exposedGroupSizes = [...(player?.exposedGroupSizes ?? [])];
-    const exposedGroupKinds = [...(player?.exposedGroupKinds ?? [])];
+    const exposedGroupKinds = normalizeExposedGroupKinds(
+      exposedArea, exposedGroupSizes, [...(player?.exposedGroupKinds ?? [])],
+    );
     const generalArea = [...(player?.generalArea ?? [])].map((card) => toPlainCard(card));
     const fishArea = [...(player?.fishArea ?? [])].map((card) => toPlainCard(card));
     const declaredKongs = Math.max(0, Math.floor(Number(player?.declaredKongs ?? 0) || 0));
     const discardCount = player?.discardPile.length ?? 0;
-    const resolvedGroups =
-      winnerId && seatId === winnerId && winnerResponseCard
-        ? (explainHu(hand, winnerResponseCard, { minimumHiddenTriplets: declaredKongs }).details ?? []).map((detail) => ({
+    // A meld can win immediately without a discard. Its incoming card is
+    // already scored in the public group, even while the response is pending.
+    const response = seatId === winnerId && winnerResponseCard &&
+      !exposedArea.some(card => card.id === winnerResponseCard.id) &&
+      !generalArea.some(card => card.id === winnerResponseCard.id)
+      ? winnerResponseCard : null;
+    // A restored draw may already be in the private hand. The solver adds it once.
+    const baseHand = response ? hand.filter(card => card.id !== response.id) : hand;
+    const resolvedGroups = response
+        ? (explainHu(baseHand, response, { minimumHiddenTriplets: declaredKongs }).details ?? []).map((detail) => ({
             key: detail.key,
             cards: detail.cards,
           }))
         : winnerId === seatId ? (explainHand(hand).details ?? []) : [];
-    const splitGroups =
-      winnerId && seatId === winnerId ? splitWinnerResponseGroups(resolvedGroups, winnerResponseCard) : { winningGroups: [], remainingGroups: resolvedGroups };
-    const winningGroups =
-      winnerId && seatId === winnerId
-        ? normalizeWinningResponseGroups(splitGroups.winningGroups, winnerResponseCard)
-        : splitGroups.winningGroups;
+    const splitGroups = splitWinnerResponseGroups(resolvedGroups, response);
+    const winningGroups = normalizeWinningResponseGroups(splitGroups.winningGroups, response);
     const winningHandCardIds = new Set(
       winningGroups.flatMap((group) => group.cards.map((card) => card.id)),
     );
     const handOutsideWinningGroup = hand.filter((card) => !winningHandCardIds.has(card.id));
     const winningGroupConsumesDeclaredKong = winnerId === seatId && winningGroups.some((group) =>
       (group.key === "Quad" || group.key === "JiangQuad" || group.key === "GoldQuad") &&
-      group.cards.some((card) => card.id === winnerResponseCard?.id),
+      group.cards.some((card) => card.id === response?.id),
     );
     const remainingDeclaredKongs = Math.max(0, declaredKongs - (winningGroupConsumesDeclaredKong ? 1 : 0));
     const groupingGoal: PrivateHandGroupingGoal = winnerId === seatId ? "hu" : "mutual";
