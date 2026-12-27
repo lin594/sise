@@ -387,7 +387,11 @@
         tabindex="-1"
       >
         <div class="settlement-fixed-head">
-          <h2 id="settlement-panel-title">{{ endPanelTitle }}</h2>
+          <div class="settlement-heading">
+            <h2 id="settlement-panel-title">{{ endPanelTitle }}</h2>
+            <SettlementFeedback v-if="settlementReady && !tutorial" ref="settlementFeedback"
+              :key="activeRoomId + '-' + settlementRoundNumber" />
+          </div>
           <div v-if="!settlementReady" class="settlement-loading" data-testid="settlement-loading" role="status" aria-live="polite">
             <strong>正在整理本局得分…</strong>
             <span>请稍候，结算完成后才能开始下一局。</span>
@@ -829,6 +833,7 @@ import ConnectionStatus from "@/components/ConnectionStatus.vue";
 import RulesGuide from "@/components/RulesGuide.vue";
 import DeclarationPanel from "@/components/DeclarationPanel.vue";
 import GameBoard from "@/components/GameBoard.vue";
+import SettlementFeedback from "@/components/SettlementFeedback.vue";
 import GameTools from "@/components/GameTools.vue";
 import InviteLinkFallbackDialog from "@/components/InviteLinkFallbackDialog.vue";
 import LobbyPage from "@/components/LobbyPage.vue";
@@ -1346,6 +1351,7 @@ const lobbyPageRef = ref<{
   handleNavigationBack: () => boolean;
   requestLeaveRoom: () => Promise<void>;
 } | null>(null);
+const settlementFeedback = ref<InstanceType<typeof SettlementFeedback> | null>(null);
 const roomNavigationProtected = computed(() =>
   hasLobbySession.value || isConnectingWithoutState.value || Boolean(lobbyPageRef.value?.tutorialEntryOpen || lobbyPageRef.value?.joinRoomOpen || lobbyPageRef.value?.feedbackOpen)
 );
@@ -1570,6 +1576,7 @@ function trapRulesFocus(event: KeyboardEvent): void {
 }
 
 function closeTopmostRoomLayerForBack(): boolean {
+  if (settlementFeedback.value?.close()) return true;
   if (appUpdateOpen.value) {
     void cancelAppUpdate();
     return true;
@@ -3244,6 +3251,14 @@ html[data-skin="puxian-house"] .layout .hu-panel :is(.score-total, .round-overvi
 .layout.compact-viewport .winning-slip { gap: .12rem; }
 .layout.compact-viewport .slip-face { padding: .05rem .16rem; }
 
+.settlement-heading {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.layout.compact-viewport .settlement-heading { display: contents; }
+
 .settlement-fixed-head {
   flex: 0 0 auto;
 }
@@ -3928,7 +3943,7 @@ html[data-skin="puxian-house"] .layout .hu-panel :is(.score-total, .round-overvi
 }
 
 .layout.compact-viewport .hu-panel {
-  padding: 0.65rem;
+  padding: 0.3rem 0.65rem;
 }
 
 .layout.compact-viewport .settlement-fixed-head {
@@ -3997,7 +4012,7 @@ html[data-skin="puxian-house"] .layout .hu-panel :is(.score-total, .round-overvi
 }
 
 .layout.compact-viewport .settlement-scroll-region {
-  margin-top: 0.3rem;
+  margin-top: 0.15rem;
   padding-right: 0.15rem;
 }
 
@@ -4025,7 +4040,7 @@ html[data-skin="puxian-house"] .layout .hu-panel :is(.score-total, .round-overvi
 
 .layout.compact-viewport .settlement-list {
   grid-template-columns: minmax(0, 1fr);
-  gap: 0.15rem;
+  gap: 0;
 }
 
 .layout.compact-viewport .settlement-name {
@@ -4035,7 +4050,7 @@ html[data-skin="puxian-house"] .layout .hu-panel :is(.score-total, .round-overvi
 }
 
 .layout.compact-viewport .settlement-item {
-  padding: 0.08rem 0.4rem;
+  padding: 0 0.4rem;
 }
 
 .layout.compact-viewport .settlement-head {
@@ -4088,8 +4103,9 @@ html[data-skin="puxian-house"] .layout .hu-panel :is(.score-total, .round-overvi
 }
 
 .layout.compact-viewport .hu-panel > .end-actions {
-  margin-top: 0.3rem;
-  padding-top: 0.3rem;
+  margin-top: 0;
+  padding-top: 0.15rem;
+  row-gap: 0.15rem;
 }
 
 .layout.compact-viewport .ghost.mini,
@@ -4167,5 +4183,6 @@ html[data-skin="puxian-house"] .layout .hu-panel :is(.score-total, .round-overvi
 .end-actions > .primary { white-space: nowrap; }
 .settlement-friend-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .settlement-friend-tools small { color: var(--ui-muted); font-size: 12px; }
+.layout.compact-viewport .settlement-friend-tools { display: contents; }
 @media (max-height: 400px) { .settlement-friend-tools small { flex-basis: 100%; font-size: 11px; } }
 </style>

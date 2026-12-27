@@ -27,9 +27,9 @@
         <textarea id="feedback-message" v-model="message" rows="2" maxlength="240"
           aria-describedby="feedback-privacy" />
         <p id="feedback-privacy">最多 240 字。请勿填写昵称、联系方式、房号、手牌或个人信息。</p>
-        <p v-if="error" role="alert">{{ error }}</p>
       </div>
       <footer>
+        <p v-if="error" role="alert">{{ error }}</p>
         <button v-if="!sent" class="primary" type="submit" :disabled="sending || !category">{{ sending ? "正在提交…" : "提交反馈" }}</button>
         <a class="developer-link" href="https://github.com/lin594/sise" target="_blank" rel="noopener noreferrer" data-testid="repository-link">开发者入口 · GitHub ↗</a>
       </footer>
@@ -119,7 +119,11 @@ onUnmounted(() => {
 function close(): void { emit("close"); }
 
 async function submitFeedback(): Promise<void> {
-  if (sending.value || !category.value) return;
+  if (sent.value || sending.value || !category.value) return;
+  if (!navigator.onLine) {
+    error.value = "当前离线，反馈未发送。请联网后重试。";
+    return;
+  }
   sending.value = true;
   error.value = "";
   request = new AbortController();
@@ -205,6 +209,6 @@ button:disabled { opacity: 0.6; cursor: not-allowed; }
 select, textarea { color: inherit; background: var(--ui-raised, #1e293b); border: 1px solid var(--ui-border, #64748b); border-radius: 0.4rem; padding: 0.4rem; font-size: max(16px, 1em); }
 textarea { resize: vertical; }
 #feedback-privacy { color: var(--ui-muted, #cbd5e1); font-size: 0.9rem; }
-[role="alert"] { color: var(--ui-danger-text, #fca5a5); }
+[role="alert"] { flex-basis: 100%; max-height: 3em; overflow: auto; color: var(--ui-danger-text, #fca5a5); }
 .developer-link { color: var(--ui-accent-text, #bae6fd); padding-block: 0.4rem; }
 </style>

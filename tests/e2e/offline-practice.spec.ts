@@ -1,7 +1,7 @@
 import { expect, test, type BrowserContext, type Page } from "@playwright/test";
 import { finishDeclarationIfNeeded } from "./helpers/game";
 
-const DYNAMIC_PATH = /^\/(?:api|health|invite|matchmake|private-state|guest-profile|product-events|reset-room|room-id|rooms|share)(?:\/|$)/u;
+const DYNAMIC_PATH = /^\/(?:api|feedback|health|invite|matchmake|private-state|guest-profile|product-events|reset-room|room-id|rooms|share)(?:\/|$)/u;
 
 function observeDynamicTraffic(context: BrowserContext) {
   const dynamicRequests: string[] = [];
@@ -56,6 +56,16 @@ async function completeLocalRound(page: Page): Promise<void> {
     const record = JSON.parse(localStorage.getItem("sise_offline_practice_v1") || "{}");
     return { rounds: record.rounds, best: record.best, activeSave: record.saved };
   })).toEqual({ rounds: 1, best: expect.any(Number), activeSave: null });
+  const entry = page.getByTestId("settlement-feedback");
+  await entry.click();
+  const feedback = page.getByTestId("feedback-dialog");
+  await expect(feedback.getByRole("combobox")).toBeFocused();
+  await page.context().setOffline(true);
+  await feedback.getByRole("combobox").selectOption("blocked");
+  await feedback.getByRole("button", { name: "提交反馈" }).click();
+  await expect(feedback.getByRole("alert")).toContainText("请联网后重试");
+  await page.keyboard.press("Escape");
+  await expect(entry).toBeFocused();
   await page.getByTestId("next-round-trigger").click();
   await expect(page.getByTestId("settlement-panel")).toHaveCount(0);
   await expect(page.getByTestId("game-board")).toBeVisible();
