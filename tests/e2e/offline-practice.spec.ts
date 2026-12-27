@@ -61,9 +61,19 @@ async function completeLocalRound(page: Page): Promise<void> {
   const feedback = page.getByTestId("feedback-dialog");
   await expect(feedback.getByRole("combobox")).toBeFocused();
   await page.context().setOffline(true);
+  // Chromium 151 can reopen a cached page with transport offline but navigator.onLine
+  // still true. Apply the disconnection to this target without reconnecting the context.
+  if (page.context().browser()?.browserType().name() === "chromium" && await page.evaluate(() => navigator.onLine)) {
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send("Network.enable");
+    await cdp.send("Network.emulateNetworkConditions", {
+      offline: true, latency: 0, downloadThroughput: 0, uploadThroughput: 0, connectionType: "none",
+    });
+  }
+  await expect.poll(() => page.evaluate(() => navigator.onLine)).toBe(false);
   await feedback.getByRole("combobox").selectOption("blocked");
   await feedback.getByRole("button", { name: "提交反馈" }).click();
-  await expect(feedback.getByRole("alert")).toContainText("请联网后重试");
+  await expect(feedback.getByRole("alert")).toHaveText("当前离线，反馈未发送。请联网后重试。");
   await page.keyboard.press("Escape");
   await expect(entry).toBeFocused();
   await page.getByTestId("next-round-trigger").click();
