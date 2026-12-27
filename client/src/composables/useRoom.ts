@@ -827,7 +827,7 @@ export function useRoom(playerName = "Player") {
   }
 
   function startOfflinePractice(nameOverride?: string, options: { onlyRecent?: boolean; restart?: boolean } = {}): boolean {
-    const saved = options.restart ? null : restorePractice(Boolean(options.onlyRecent));
+    const saved = restorePractice(Boolean(options.onlyRecent), options.restart);
     if (options.onlyRecent && !saved) return false;
     cancelOfflineAutomation();
     offlineHiddenAt = null;
