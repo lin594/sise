@@ -389,8 +389,12 @@
         <div class="settlement-fixed-head">
           <div class="settlement-heading">
             <h2 id="settlement-panel-title">{{ endPanelTitle }}</h2>
-            <SettlementFeedback v-if="settlementReady && !tutorial" ref="settlementFeedback"
-              :key="activeRoomId + '-' + settlementRoundNumber" />
+            <SettlementFeedback
+              v-if="settlementReady && !tutorial && activeRoomId !== 'offline-practice' &&
+                (state?.roomMode === 'friends' || state?.roomMode === 'match')"
+              :key="activeRoomId + '-' + settlementRoundNumber"
+              ref="settlementFeedback"
+            />
           </div>
           <div v-if="!settlementReady" class="settlement-loading" data-testid="settlement-loading" role="status" aria-live="polite">
             <strong>正在整理本局得分…</strong>
@@ -623,6 +627,7 @@
               :disabled="!settlementReady || settlementTransitionPending !== null"
               @click="returnPracticeToModeSelection"
             >返回玩法选择</button>
+            <small v-if="settlementReady && activeRoomId === 'offline-practice'" class="host-actions-hint practice-feedback-hint">联网反馈请回大厅</small>
             <p
               v-if="settlementTransitionPending === 'next_round'"
               class="host-actions-hint"
@@ -3693,6 +3698,8 @@ html[data-skin="puxian-house"] .layout .hu-panel :is(.score-total, .round-overvi
 .settlement-choice-note {
   flex-basis: 100%;
 }
+
+.practice-feedback-hint { align-self: center; }
 
 .hu-panel > .end-actions {
   z-index: 5;

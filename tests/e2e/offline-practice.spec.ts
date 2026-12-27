@@ -14,7 +14,7 @@ function observeDynamicTraffic(context: BrowserContext) {
   return { dynamicRequests, sockets };
 }
 
-async function completeLocalRound(page: Page): Promise<void> {
+async function completeLocalRound(page: Page, screenshot?: string): Promise<void> {
   await expect(page.getByTestId("mode-offline_practice")).toHaveCount(0);
   await page.getByTestId("mode-practice_bots").click();
   await expect(page.getByTestId("game-board")).toBeVisible();
@@ -56,26 +56,14 @@ async function completeLocalRound(page: Page): Promise<void> {
     const record = JSON.parse(localStorage.getItem("sise_offline_practice_v1") || "{}");
     return { rounds: record.rounds, best: record.best, activeSave: record.saved };
   })).toEqual({ rounds: 1, best: expect.any(Number), activeSave: null });
-  const entry = page.getByTestId("settlement-feedback");
-  await entry.click();
-  const feedback = page.getByTestId("feedback-dialog");
-  await expect(feedback.getByRole("combobox")).toBeFocused();
-  await page.context().setOffline(true);
-  // Chromium 151 can reopen a cached page with transport offline but navigator.onLine
-  // still true. Apply the disconnection to this target without reconnecting the context.
-  if (page.context().browser()?.browserType().name() === "chromium" && await page.evaluate(() => navigator.onLine)) {
-    const cdp = await page.context().newCDPSession(page);
-    await cdp.send("Network.enable");
-    await cdp.send("Network.emulateNetworkConditions", {
-      offline: true, latency: 0, downloadThroughput: 0, uploadThroughput: 0, connectionType: "none",
-    });
-  }
-  await expect.poll(() => page.evaluate(() => navigator.onLine)).toBe(false);
-  await feedback.getByRole("combobox").selectOption("blocked");
-  await feedback.getByRole("button", { name: "提交反馈" }).click();
-  await expect(feedback.getByRole("alert")).toHaveText("当前离线，反馈未发送。请联网后重试。");
-  await page.keyboard.press("Escape");
-  await expect(entry).toBeFocused();
+  if (screenshot) await page.setViewportSize({ width: 568, height: 320 });
+  const panel = page.getByTestId("settlement-panel");
+  await expect(panel.getByText("联网反馈请回大厅", { exact: true })).toBeInViewport({ ratio: 1 });
+  await expect(panel.getByRole("button", { name: /反馈/ })).toHaveCount(0);
+  await expect(page.getByTestId("settlement-feedback")).toHaveCount(0);
+  await expect(page.getByTestId("feedback-dialog")).toHaveCount(0);
+  await expect(page.getByTestId("practice-return-to-modes")).toBeEnabled();
+  if (screenshot) await panel.screenshot({ path: screenshot });
   await page.getByTestId("next-round-trigger").click();
   await expect(page.getByTestId("settlement-panel")).toHaveCount(0);
   await expect(page.getByTestId("game-board")).toBeVisible();
@@ -112,11 +100,24 @@ test("reopens offline from the cached shell and completes a local round without 
   await page.waitForTimeout(100);
   dynamicRequests.length = 0;
   sockets.length = 0;
+  console.log("Cached page navigator.onLine", await page.evaluate(() => navigator.onLine));
   await completeLocalRound(page);
   expect(dynamicRequests).toEqual([]);
   expect(sockets).toEqual([]);
 
   await context.close();
+});
+
+test("local practice stays backend-free when the loaded browser reports offline", async ({ context, page }, info) => {
+  await prepareContext(context);
+  await page.goto("/?e2eDebug=1");
+  await expect(page.getByTestId("offline-readiness")).toHaveAttribute("data-state", "ready", { timeout: 30_000 });
+  await context.setOffline(true);
+  await expect.poll(() => page.evaluate(() => navigator.onLine)).toBe(false);
+  const { dynamicRequests, sockets } = observeDynamicTraffic(context);
+  await completeLocalRound(page, info.outputPath("practice-568.png"));
+  expect(dynamicRequests).toEqual([]);
+  expect(sockets).toEqual([]);
 });
 
 test("a drawn general can be eaten locally and continues to the discard step", async ({ browser, baseURL }) => {
