@@ -1,7 +1,7 @@
 import { expect, test, type BrowserContext, type Page } from "@playwright/test";
 import { finishDeclarationIfNeeded } from "./helpers/game";
 
-const DYNAMIC_PATH = /^\/(?:api|health|invite|matchmake|private-state|guest-profile|product-events|reset-room|room-id|rooms|share)(?:\/|$)/u;
+const DYNAMIC_PATH = /^\/(?:api|feedback|health|invite|matchmake|private-state|guest-profile|product-events|reset-room|room-id|rooms|share)(?:\/|$)/u;
 
 function observeDynamicTraffic(context: BrowserContext) {
   const dynamicRequests: string[] = [];
@@ -14,7 +14,7 @@ function observeDynamicTraffic(context: BrowserContext) {
   return { dynamicRequests, sockets };
 }
 
-async function completeLocalRound(page: Page): Promise<void> {
+async function completeLocalRound(page: Page, screenshot?: string): Promise<void> {
   await expect(page.getByTestId("mode-offline_practice")).toHaveCount(0);
   await page.getByTestId("mode-practice_bots").click();
   await expect(page.getByTestId("game-board")).toBeVisible();
@@ -56,6 +56,14 @@ async function completeLocalRound(page: Page): Promise<void> {
     const record = JSON.parse(localStorage.getItem("sise_offline_practice_v1") || "{}");
     return { rounds: record.rounds, best: record.best, activeSave: record.saved };
   })).toEqual({ rounds: 1, best: expect.any(Number), activeSave: null });
+  if (screenshot) await page.setViewportSize({ width: 568, height: 320 });
+  const panel = page.getByTestId("settlement-panel");
+  await expect(panel.getByText("联网反馈请回大厅", { exact: true })).toBeInViewport({ ratio: 1 });
+  await expect(panel.getByRole("button", { name: /反馈/ })).toHaveCount(0);
+  await expect(page.getByTestId("settlement-feedback")).toHaveCount(0);
+  await expect(page.getByTestId("feedback-dialog")).toHaveCount(0);
+  await expect(page.getByTestId("practice-return-to-modes")).toBeEnabled();
+  if (screenshot) await panel.screenshot({ path: screenshot });
   await page.getByTestId("next-round-trigger").click();
   await expect(page.getByTestId("settlement-panel")).toHaveCount(0);
   await expect(page.getByTestId("game-board")).toBeVisible();
@@ -92,11 +100,24 @@ test("reopens offline from the cached shell and completes a local round without 
   await page.waitForTimeout(100);
   dynamicRequests.length = 0;
   sockets.length = 0;
+  console.log("Cached page navigator.onLine", await page.evaluate(() => navigator.onLine));
   await completeLocalRound(page);
   expect(dynamicRequests).toEqual([]);
   expect(sockets).toEqual([]);
 
   await context.close();
+});
+
+test("local practice stays backend-free when the loaded browser reports offline", async ({ context, page }, info) => {
+  await prepareContext(context);
+  await page.goto("/?e2eDebug=1");
+  await expect(page.getByTestId("offline-readiness")).toHaveAttribute("data-state", "ready", { timeout: 30_000 });
+  await context.setOffline(true);
+  await expect.poll(() => page.evaluate(() => navigator.onLine)).toBe(false);
+  const { dynamicRequests, sockets } = observeDynamicTraffic(context);
+  await completeLocalRound(page, info.outputPath("practice-568.png"));
+  expect(dynamicRequests).toEqual([]);
+  expect(sockets).toEqual([]);
 });
 
 test("a drawn general can be eaten locally and continues to the discard step", async ({ browser, baseURL }) => {

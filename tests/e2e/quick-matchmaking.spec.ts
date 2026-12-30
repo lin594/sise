@@ -244,6 +244,10 @@ test("quick-match replay keeps opted-in seats while an opt-out can still review"
     ));
     await Promise.all([first.getByTestId("quick-continue").click(), second.getByTestId("quick-continue").click()]);
     await expect(first.getByTestId("quick-replay-status")).toContainText("已有 2 位选择继续");
+    const feedback = reviewer.getByTestId("settlement-feedback");
+    await feedback.click();
+    const draft = reviewer.getByTestId("feedback-dialog").getByRole("textbox");
+    await draft.fill("想调整字号");
     await expect(reviewer.getByTestId("quick-continue")).toHaveCount(0, { timeout: 15_000 });
     await expect(reviewer.getByTestId("settlement-scroll-region")).toBeVisible();
     await expect(first.getByTestId("match-human-count")).toHaveText("真人 2 / 4");
@@ -260,6 +264,9 @@ test("quick-match replay keeps opted-in seats while an opt-out can still review"
       return bridge?.getRoomState()?.dealerId;
     })).toBe("seat_0");
     expect(await reviewer.evaluate(() => localStorage.getItem("four_room_id"))).toBeNull();
+    await expect(draft).toHaveValue("想调整字号");
+    await reviewer.keyboard.press("Escape");
+    await expect(feedback).toBeFocused();
     await reviewer.getByTestId("quick-return-to-modes").click();
     await expect(reviewer.getByTestId("mode-quick_match")).toBeFocused();
   } finally {
