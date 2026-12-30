@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { openGameAs } from './helpers/game';
+import { finishDeclarationIfNeeded, openGameAs } from './helpers/game';
 
 for (const viewport of [{width:568,height:320},{width:375,height:667}]) test(`invitation prioritizes joining and preserves first nickname and seat recovery at ${viewport.width}`, async ({browser}) => {
   const hostContext = await browser.newContext({viewport});
@@ -73,3 +73,49 @@ for (const viewport of [{ width: 375, height: 667 }, { width: 568, height: 320 }
     }
   });
 }
+
+test("cold invite to a full bot table requires host consent and guest readiness", async ({ browser }) => {
+  const host = await browser.newPage({ viewport: { width: 568, height: 320 } });
+  const guest = await browser.newPage({ viewport: { width: 375, height: 667 } });
+  try {
+    await openGameAs(host, "/", "测试房主");
+    await host.getByTestId("mode-friends").click();
+    await host.getByTestId("fill-bots").click();
+    await expect(host.getByTestId("bot-settings-3")).toBeVisible();
+    const roomId = new URL(host.url()).searchParams.get("roomId");
+    expect(roomId).toBeTruthy();
+    await guest.goto(`/invite/${roomId}`);
+    await guest.getByTestId("nickname-input").fill("受邀牌友");
+    await guest.getByTestId("login-submit").click();
+    await expect(host.getByTestId("waiting-guests")).toContainText("1 位牌友在等座");
+    await expect(guest.getByTestId("claim-seat-1")).toHaveCount(0);
+    const start = host.getByTestId("lobby-start");
+    await start.focus();
+    await start.press("Enter");
+    const dialog = host.getByTestId("waiting-start-dialog");
+    await expect(dialog.getByText("返回安排座位")).toBeFocused();
+    await host.keyboard.press("Escape");
+    await expect(start).toBeFocused();
+    const request = guest.getByTestId("request-seat-1");
+    await request.click();
+    await expect(host.getByTestId("waiting-guests")).toContainText("受邀牌友 申请替换 B位");
+    await guest.getByTestId("cancel-seat-request").click();
+    await expect(host.getByTestId("approve-seat")).toHaveCount(0);
+    await request.click();
+    await host.getByTestId("decline-seat").click();
+    await expect(guest.getByText(/房主暂未同意/).first()).toBeVisible();
+    await request.click();
+    await host.getByTestId("approve-seat").click();
+    await expect(guest.getByTestId("seat-1")).toContainText("你");
+    await expect(host.getByTestId("waiting-guests")).toHaveCount(0);
+    await expect(host.getByTestId("seat-1")).toContainText("受邀牌友");
+    await expect(host.locator('[data-testid^="bot-settings-"]')).toHaveCount(2);
+    await expect(start).toBeDisabled();
+    await guest.getByTestId("lobby-ready").click();
+    await expect(host.getByTestId("seat-ready-1")).toHaveText("已准备");
+    await start.click();
+    await Promise.all([host, guest].map(page => finishDeclarationIfNeeded(page)));
+  } finally {
+    await Promise.all([host.close(), guest.close()]);
+  }
+});
