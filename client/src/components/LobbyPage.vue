@@ -191,8 +191,23 @@
         </b>
       </section>
 
-      <p v-if="showFriendSeatInstruction" class="friend-seat-instruction" role="status"
-        data-testid="friend-seat-instruction">{{ subtitle }}</p>
+      <p v-if="showFriendSeatInstruction && !ownRequest" class="friend-seat-instruction" role="status"
+        data-testid="friend-seat-instruction">{{ seatInstruction }}</p>
+      <section v-if="roomMode === 'friends' && isHost && seatInbox?.waiting" class="waiting-seats" data-testid="waiting-guests">
+        <strong role="status">有 {{ seatInbox.waiting }} 位牌友在等座</strong>
+        <div v-for="request in seatInbox.requests" :key="request.id">
+          <span>{{ request.name }} 申请替换 {{ seatNames[request.seatIndex] }} 的电脑</span>
+          <button class="primary" type="button" data-testid="approve-seat"
+            @click="reviewSeat('approve', request.id)">同意入座</button>
+          <button class="ghost" type="button" data-testid="decline-seat"
+            @click="reviewSeat('decline', request.id)">婉拒</button>
+        </div>
+      </section>
+      <div v-if="ownRequest" class="waiting-seats">
+        <span role="status">已申请 {{ seatNames[ownRequest.seatIndex] }}，等待房主同意。</span>
+        <button class="ghost" type="button" data-testid="cancel-seat-request"
+          @click="ownRequest && emit('friend-seat', { action: 'cancel', id: ownRequest.id })">取消申请</button>
+      </div>
       <div v-if="roomId" class="seat-grid" data-testid="seat-grid">
         <article
           v-for="slot in seatSlots"
@@ -222,6 +237,12 @@
               >{{ slot.player.lobbyReady ? "已准备" : "未准备" }}</strong>
             </small>
 
+            <button v-if="showFriendSeatInstruction && !emptySeatCount && seatInbox && !ownRequest
+                && slot.player.isConfiguredBot && slot.player.occupancyId"
+              class="ghost request-seat" type="button" :data-testid="`request-seat-${slot.seatIndex}`"
+              :aria-label="`申请入座 ${seatNames[slot.seatIndex]}`"
+              @click="requestBotSeat(slot.seatIndex, slot.player?.occupancyId)"
+            >申请入座</button>
             <details v-if="roomMode === 'friends' && slot.player.isConfiguredBot && isHost" class="bot-settings">
               <summary :data-testid="`bot-settings-${slot.seatIndex}`">电脑设置</summary>
               <div
@@ -397,14 +418,22 @@
           type="button"
           data-testid="lobby-start"
           :disabled="!canStart || startPending"
-          @click="$emit('start')"
+          @click="askToStart"
         >
-          {{ startLabel }}
+          {{ seatInbox?.waiting && isHost && roomMode === "friends" ? `开始（${seatInbox.waiting} 人等座）` : startLabel }}
         </button>
       </div>
       <span v-if="startHint" class="start-hint" role="status" aria-live="polite">{{ startHint }}</span>
     </div>
 
+    <TableDialog v-if="confirmingStart !== null" id="waiting-start-dialog" title="还有牌友在等座" alert
+      @close="confirmingStart = null">
+      <p>现在开局，{{ seatInbox?.waiting }} 位未入座的牌友将离开房间，本局无法加入。</p>
+      <div class="waiting-seats">
+        <button class="primary" type="button" @click="confirmingStart = null">返回安排座位</button>
+        <button class="ghost" type="button" @click="confirmWithWaiters">仍按当前座位开局</button>
+      </div>
+    </TableDialog>
     <Teleport v-if="modes.length && tutorialEntryOpen" to=".layout">
       <TutorialEntryDialog :pending="startPending" :error="tutorialStartError" @close="closeTutorialEntry"
         @start="emit('start-tutorial', $event)" />
@@ -529,6 +558,8 @@
 
 <script setup lang="ts">
 import { computed, nextTick, onUnmounted, ref, watch } from "vue";
+import type { FriendSeatCommand, FriendSeatInbox } from "@game-core/friend-seats";
+import TableDialog from "./TableDialog.vue";
 import CardComp from "./Card.vue";
 import TutorialEntryDialog from "./TutorialEntryDialog.vue";
 import PlayerFeedbackDialog from "./PlayerFeedbackDialog.vue";
@@ -579,6 +610,7 @@ const props = defineProps<{
   players: LobbyPlayer[];
   canShareInvite: boolean;
   invitePending: "copy" | "share" | null;
+  seatInbox?: FriendSeatInbox | null;
   seatClaimPending: number | null;
   readyPending: boolean | null;
   scoringMode: ScoringMode;
@@ -620,6 +652,8 @@ const emit = defineEmits<{
   "share-invite": [];
   "show-invite-qr": [];
   "share-game": [];
+  "friend-seat": [command: FriendSeatCommand];
+  "start-with-waiters": [revision: number];
   "claim-seat": [seatIndex: number];
   "add-bot": [seatIndex: number];
   "fill-bots": [];
@@ -761,7 +795,36 @@ const removeTargetStillSeated = computed(() => {
 watch(removeTargetStillSeated, (present) => {
   if (!present && departureIntent.value === "remove") void cancelLeaveRoom();
 });
+const ownRequest = computed(() => showFriendSeatInstruction.value ? props.seatInbox?.requests[0] : undefined);
 const emptySeatCount = computed(() => seatSlots.value.filter((slot) => !slot.player).length);
+const seatInstruction = computed(() =>
+  !emptySeatCount.value && props.seatInbox && props.players.some(player => player.isConfiguredBot && player.occupancyId)
+    ? `点电脑座上的“申请入座”，等房主同意。也${props.subtitle}`
+    : props.subtitle,
+);
+function requestBotSeat(seatIndex: number, occupancyId?: string) {
+  if (occupancyId) emit("friend-seat", { action: "request", seatIndex, occupancyId });
+}
+function reviewSeat(action: "approve" | "decline", id: string) {
+  if (props.seatInbox) emit("friend-seat", { action, id, revision: props.seatInbox.revision });
+}
+
+const confirmingStart = ref<number | null>(null);
+watch(() => props.seatInbox?.revision, () => { confirmingStart.value = null; });
+function askToStart() {
+  if (props.roomMode === "friends" && props.isHost && props.seatInbox?.waiting) {
+    confirmingStart.value = props.seatInbox.revision;
+  } else {
+    emit("start");
+  }
+}
+function confirmWithWaiters() {
+  const revision = confirmingStart.value;
+  confirmingStart.value = null;
+  if (revision === props.seatInbox?.revision && props.canStart && !props.startPending) {
+    emit("start-with-waiters", revision);
+  }
+}
 const matchHumanCount = computed(
   () => props.players.filter((player) => !player.isConfiguredBot).length,
 );
@@ -942,6 +1005,10 @@ async function closeGuestProfile(): Promise<void> {
 }
 
 function handleNavigationBack(): boolean {
+  if (confirmingStart.value !== null) {
+    confirmingStart.value = null;
+    return true;
+  }
   if (feedbackOpen.value) {
     void closeFeedback();
     return true;
@@ -1060,6 +1127,14 @@ function trapLeaveFocus(event: KeyboardEvent): void {
   border-radius: .5rem;
 }
 .join-room-dialog button { min-height: 44px; }
+.waiting-seats, .waiting-seats > div {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  overflow-wrap: anywhere;
+}
+.waiting-seats button, .request-seat { min-height: 44px; }
 .friend-seat-instruction {
   margin: 0;
   color: var(--ui-text, #e2e8f0);

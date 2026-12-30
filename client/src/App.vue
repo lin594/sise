@@ -208,6 +208,9 @@
       :players="players"
       :can-share-invite="canShareInvite"
       :invite-pending="inviteActionPending"
+      :seat-inbox="friendSeatInbox"
+      @friend-seat="sendFriendSeat"
+      @start-with-waiters="requestRoundStart"
       :seat-claim-pending="seatClaimPending"
       :ready-pending="lobbyReadyPending"
       @start="startSelectedMode"
@@ -953,6 +956,8 @@ const {
   debugApplyRoomSnapshot,
   debugAdvanceOfflinePracticeAsBot,
   leaveRoom,
+  friendSeatInbox,
+  sendFriendSeat,
   claimSeat,
   addBot,
   fillBots,
@@ -2246,12 +2251,12 @@ function clearRoundStartPending(): void {
   }
 }
 
-function requestRoundStart(): boolean {
+function requestRoundStart(waitingRevision?: number): boolean {
   if (roundStartPending.value) {
     return false;
   }
   globalError.value = "";
-  if (!startGame()) {
+  if (!startGame(waitingRevision)) {
     globalError.value = "网络未连接，暂时无法开始，请稍候重试。";
     return false;
   }

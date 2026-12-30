@@ -1,5 +1,6 @@
 import { productVisitId, setOfflinePracticeAnalyticsDisabled } from "@/utils/productAnalytics";
 import { usePracticeStorage } from "@/utils/practiceStorage";
+import type { FriendSeatCommand, FriendSeatInbox } from "@game-core/friend-seats";
 import { OfflinePracticeSession } from "@game-core/offline-practice-session";
 import { isTutorialStep, isTutorialTrack, type TutorialView } from "@game-core/tutorial";
 import { sessionAudioMuted } from "@/composables/sessionAudio";
@@ -503,6 +504,8 @@ export function useRoom(playerName = "Player") {
   // A normal Vue ref proxies class instances, breaking `room.value === joined`
   // guards and silently discarding current-connection messages.
   const room = shallowRef<Room | null>(null);
+  const friendSeatInbox = shallowRef<FriendSeatInbox | null>(null);
+  watch(room, () => { friendSeatInbox.value = null; }, { flush: "sync" });
   const state = ref<RoomStateSnapshot | null>(null);
   const myId = ref("");
   const mySeatId = ref("");
@@ -1742,6 +1745,7 @@ export function useRoom(playerName = "Player") {
     }
     stateSyncFingerprint = nextFingerprint;
     state.value = normalized;
+    if (normalized.phase !== "waiting") friendSeatInbox.value = null;
     if (!mySeatId.value) {
       const inferredSeatId = inferSeatId(normalized);
       if (inferredSeatId) {
@@ -2186,6 +2190,9 @@ export function useRoom(playerName = "Player") {
         pushLog(`SEAT ${payload.seatId}${payload.reclaimed ? " RECLAIM" : " JOIN"}`);
         void fetchPrivateState("seat_confirmed");
       });
+      joined.onMessage("friend_seats", (inbox: FriendSeatInbox) => {
+        if (isCurrentJoinedRoom()) friendSeatInbox.value = inbox;
+      });
       joined.onMessage("lobby_presence", (payload: { roomId?: string; seated?: boolean }) => {
         if (!isCurrentJoinedRoom()) {
           return;
@@ -2495,10 +2502,15 @@ export function useRoom(playerName = "Player") {
     return true;
   }
 
-  function startGame(): boolean {
+  function sendFriendSeat(command: FriendSeatCommand): void {
+    joinError.value = "";
+    if (!safeRoomSend("friend_seat", command)) joinError.value = "网络未连接，未发送座位操作，请重试。";
+  }
+
+  function startGame(waitingRevision?: number): boolean {
     clearActionLogs();
     joinError.value = "";
-    return offlinePractice ? true : safeRoomSend("start_game");
+    return offlinePractice ? true : safeRoomSend("start_game", waitingRevision === undefined ? undefined : { waitingRevision });
   }
 
   function nextRound(): boolean {
@@ -2731,6 +2743,8 @@ export function useRoom(playerName = "Player") {
     setAutoPlay,
     debugApplyRoomSnapshot,
     leaveRoom,
+    friendSeatInbox,
+    sendFriendSeat,
     claimSeat,
     addBot,
     fillBots,

@@ -150,3 +150,158 @@ test("returning to the lobby clears human readiness without clearing friend scor
   assert.equal(guest.cumulativeScore, -9);
   assert.equal(room.state.completedRounds, 2);
 });
+
+function fullFriendTable() {
+  const room = new FourColorGameRoom() as any;
+  room.state = new GameState();
+  room.state.roomMode = "friends";
+  room.clients = [];
+  room.minPlayersToStart = 1;
+  function connect(sessionId: string) {
+    const events: Array<{ type: string; data: any }> = [];
+    const client = {
+      sessionId,
+      send(type: string, data: unknown) { events.push({ type, data }); },
+      leave(code: number) { events.push({ type: "leave", data: code }); },
+      last(type: string) { return events.filter(event => event.type === type).at(-1)?.data; },
+    };
+    room.clients.push(client);
+    return client;
+  }
+  const host = connect("host-session");
+  room.pendingNameBySession.set(host.sessionId, "房主");
+  assert.ok(room.claimSeatForClient(host, 0, "host-token"));
+  room.handleFillBots(host);
+  const at = (index: number): PlayerState => room.state.players.get(`seat_${index}`);
+  const visit = (name: string) => {
+    const guest = connect(`visitor-${name}`);
+    room.onJoin(guest, { name });
+    return guest;
+  };
+  const request = (guest: FakeClient, index = 1, occupancyId = at(index).occupancyId) => {
+    room.handleFriendSeat(guest, { action: "request", seatIndex: index, occupancyId });
+    return room.seatRequests.get(guest.sessionId)?.id;
+  };
+  const approve = (id: string, revision = room.state.stateRevision) =>
+    room.handleFriendSeat(host, { action: "approve", id, revision });
+  return { room, host, visit, request, approve, at };
+}
+
+test("full friend lobby privately approves one visitor without opening a vacant seat", () => {
+  const { room, host, visit, request, approve, at } = fullFriendTable();
+  const ids = [1, 2, 3].map(i => at(i).occupancyId);
+  assert.ok(ids.every(Boolean));
+  assert.equal(new Set(ids).size, 3);
+  at(1).cumulativeScore = 7;
+  const first = visit("甲");
+  const second = visit("乙");
+  assert.equal(host.last("friend_seats").waiting, 2);
+  room.handleClaimSeat(first, { seatIndex: 1 });
+  assert.equal(first.last("lobby_error").code, "seat_occupied");
+  const id = request(first);
+  assert.ok(id);
+  assert.equal(second.last("friend_seats").requests.length, 0);
+  const inbox = host.last("friend_seats");
+  assert.deepEqual(inbox.requests, [{ id, seatIndex: 1, occupancyId: ids[0], name: "甲" }]);
+  const competing = request(second);
+  assert.ok(competing);
+  room.handleFriendSeat(second, { action: "approve", id, revision: room.state.stateRevision });
+  approve(id, inbox.revision);
+  assert.equal(at(1).occupancyId, ids[0]);
+  assert.equal(room.seatRequests.size, 2);
+  const token = room.pendingTokenBySession.get(first.sessionId);
+  approve(id);
+  approve(competing);
+  assert.equal(room.seatByToken.get(token), "seat_1");
+  assert.equal(room.seatBySession.get(first.sessionId), "seat_1");
+  assert.equal(room.seatBySession.has(second.sessionId), false);
+  assert.equal(room.pendingNameBySession.size, 1);
+  assert.equal(host.last("friend_seats").waiting, 1);
+  assert.equal(room.seatRequests.size, 0);
+  assert.equal(room.state.players.size, 4);
+  assert.equal(room.configuredBotIds.size, 2);
+  assert.equal(room.botIds.has("seat_1"), false);
+  assert.notEqual(at(1).occupancyId, ids[0]);
+  assert.equal(at(1).cumulativeScore, 7);
+  assert.equal(at(1).lobbyReady, false);
+  assert.match(room.friendRoomStartProblem(), /未准备/);
+  room.handleSetLobbyReady(first, { ready: true });
+  assert.equal(room.friendRoomStartProblem(), "");
+  assert.ok(request(second, 2));
+});
+
+test("seat requests expire on cancel, decline, seat replacement and visitor disconnect", () => {
+  const { room, host, visit, request, approve, at } = fullFriendTable();
+  const guest = visit("访客");
+  const original = at(1).occupancyId;
+  assert.equal(request(guest, 1, ""), undefined);
+  let id = request(guest);
+  assert.ok(id);
+  room.handleFriendSeat(host, { action: "cancel", id });
+  assert.equal(room.seatRequests.size, 1);
+  room.handleFriendSeat(guest, { action: "cancel", id });
+  approve(id);
+  assert.equal(room.seatRequests.size, 0);
+  id = request(guest);
+  room.handleFriendSeat(host, { action: "decline", id, revision: room.state.stateRevision });
+  assert.equal(guest.last("lobby_error").code, "seat_declined");
+  assert.equal(at(1).occupancyId, original);
+  id = request(guest);
+  room.handleRemoveSeat(host, { seatIndex: 1, occupancyId: original });
+  room.handleAddBot(host, { seatIndex: 1 });
+  approve(id);
+  assert.notEqual(at(1).occupancyId, original);
+  assert.equal(request(guest, 1, original), undefined);
+  id = request(guest);
+  assert.ok(id);
+  room.onLeave(guest);
+  approve(id);
+  assert.equal(host.last("friend_seats").waiting, 0);
+  assert.equal(at(1).isConfiguredBot, true);
+});
+
+test("unseated guests cannot displace a human, auto-play, reserved seat or a player outside friend waiting", () => {
+  const { room, visit, request, approve, at } = fullFriendTable();
+  const guest = visit("旁席");
+  const id = request(guest);
+  for (const [roomMode, phase] of [["match", "waiting"], ["practice", "waiting"], ["friends", "playing"], ["friends", "ended"]]) {
+    Object.assign(room.state, { roomMode, phase });
+    approve(id);
+    assert.equal(at(1).isConfiguredBot, true);
+    assert.equal(guest.last("friend_seats").requests.length, 1);
+  }
+  Object.assign(room.state, { roomMode: "friends", phase: "waiting" });
+  room.handleFriendSeat(guest, { action: "cancel", id });
+  for (const index of [1, 2, 3]) {
+    const player = visit(`牌友${index}`);
+    approve(request(player, index));
+    assert.equal(at(index).isConfiguredBot, false);
+  }
+  assert.equal(room.configuredBotIds.size, 0);
+  for (const index of [0, 1, 2, 3]) assert.equal(request(guest, index), undefined);
+  at(1).isAutoPlay = true;
+  assert.equal(request(guest), undefined);
+  Object.assign(at(1), { connected: false, isBot: true });
+  room.botIds.add("seat_1");
+  assert.equal(request(guest), undefined);
+  assert.equal(room.seatBySession.size, 4);
+});
+
+test("starting with visitors needs current host confirmation and clears the request before 4105", () => {
+  const { room, host, visit, request } = fullFriendTable();
+  let starts = 0;
+  room.bootstrapRound = () => { starts += 1; };
+  const guest = visit("等座");
+  const previous = host.last("friend_seats").revision;
+  assert.ok(request(guest));
+  room.handleStartGame(host);
+  room.handleStartGame(host, previous);
+  assert.equal(host.last("lobby_error").code, "waiting_changed");
+  assert.equal(starts, 0);
+  assert.equal(guest.last("leave"), undefined);
+  room.handleStartGame(host, host.last("friend_seats").revision);
+  assert.equal(starts, 1);
+  assert.equal(guest.last("leave"), 4105);
+  assert.equal(room.seatRequests.size, 0);
+  assert.equal(room.pendingNameBySession.size, 0);
+});

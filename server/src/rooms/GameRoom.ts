@@ -1,3 +1,4 @@
+import type { FriendSeatCommand, FriendSeatInbox, FriendSeatRequest } from "../game-core/friend-seats.js";
 import { randomUUID } from "node:crypto";
 import { emitProductEvent } from "../analytics/runtime.js";
 
@@ -179,6 +180,7 @@ export class FourColorGameRoom extends Room<{ state: GameState }> {
   private seatBySession = new Map<string, string>(); // sessionId -> seatId
   private seatByToken = new Map<string, string>(); // token -> seatId
   private baseNameBySeat = new Map<string, string>(); // seatId -> human display name
+  private readonly seatRequests = new Map<string, FriendSeatRequest>();
   private pendingNameBySession = new Map<string, string>(); // connected lobby guests that have not claimed a seat
   private pendingTokenBySession = new Map<string, string>(); // preserves a guest's room-scoped token until seat claim
   private pendingProfileTokenBySession = new Map<string, string>(); // device profile pending friend-room seat claim
@@ -356,8 +358,12 @@ export class FourColorGameRoom extends Room<{ state: GameState }> {
     this.syncRoomMetadata();
     registerRoom(this.roomId, this);
 
-    this.onMessage("start_game", (client) => {
-      this.handleStartGame(client);
+    this.onMessage("friend_seat", (client, command: FriendSeatCommand) => {
+      this.handleFriendSeat(client, command);
+    });
+
+    this.onMessage("start_game", (client, payload?: { waitingRevision?: number }) => {
+      this.handleStartGame(client, payload?.waitingRevision);
     });
 
     this.onMessage("next_round", (client) => {
@@ -611,10 +617,11 @@ export class FourColorGameRoom extends Room<{ state: GameState }> {
   onLeave(client: Client, code?: number): void {
     this.analyticsVisits.delete(client.sessionId);
     const seatId = this.seatBySession.get(client.sessionId);
-    this.pendingNameBySession.delete(client.sessionId);
+    const wasWaiting = this.pendingNameBySession.delete(client.sessionId);
     this.pendingTokenBySession.delete(client.sessionId);
     this.pendingProfileTokenBySession.delete(client.sessionId);
     if (!seatId) {
+      if (wasWaiting && this.isFriendLobby()) this.broadcastAvailableActions();
       this.scheduleRoomIdleIfEmpty();
       return;
     }
@@ -809,6 +816,7 @@ export class FourColorGameRoom extends Room<{ state: GameState }> {
     this.seatBySession = new Map();
     this.seatByToken = new Map(privateState.seatByToken);
     this.baseNameBySeat = new Map(privateState.baseNameBySeat);
+    this.seatRequests.clear();
     this.pendingNameBySession = new Map();
     this.pendingTokenBySession = new Map();
     this.pendingProfileTokenBySession = new Map();
@@ -945,7 +953,7 @@ export class FourColorGameRoom extends Room<{ state: GameState }> {
    * 关键输入/输出：输入发起客户端；输出无返回值。
    * 副作用：可能补齐机器人并启动新局。
    */
-  private handleStartGame(client: Client): void {
+  private handleStartGame(client: Client, waitingRevision?: number): void {
     const seatId = this.seatBySession.get(client.sessionId);
     if (seatId && this.state.phase === "waiting") {
       if (!this.state.hostPlayerId || !this.state.players.has(this.state.hostPlayerId)) {
@@ -976,6 +984,11 @@ export class FourColorGameRoom extends Room<{ state: GameState }> {
     }
 
     if (this.state.roomMode === "friends") {
+      if ((this.pendingNameBySession.size || waitingRevision !== undefined)
+          && waitingRevision !== this.state.stateRevision) {
+        this.sendLobbyError(client, "waiting_changed", "等座或座位情况有变化，请重新确认开局。");
+        return;
+      }
       const problem = this.friendRoomStartProblem();
       if (problem) {
         this.sendLobbyError(client, "cannot_start", problem);
@@ -1199,6 +1212,69 @@ export class FourColorGameRoom extends Room<{ state: GameState }> {
     return this.seatBySession.get(client.sessionId) === this.state.hostPlayerId;
   }
 
+  private isFriendLobby(): boolean {
+    return this.state.roomMode === "friends" && this.state.phase === "waiting";
+  }
+
+  private matchingLobbyBot(seatIndex: number, occupancyId: string): PlayerState | undefined {
+    if (!occupancyId || !Number.isInteger(seatIndex) || this.normalizeSeatIndex(seatIndex) === null) return;
+    const id = this.seatIdForIndex(seatIndex);
+    const bot = this.state.players.get(id);
+    if (id !== this.state.hostPlayerId && bot?.isConfiguredBot && bot.isBot && !bot.connected
+        && this.configuredBotIds.has(id) && bot.occupancyId === occupancyId) return bot;
+  }
+
+  private sendSeatInbox(client: Client): void {
+    if (!this.isFriendLobby()) return;
+    const host = this.isHostClient(client);
+    if (!host && !this.pendingNameBySession.has(client.sessionId)) return;
+    const own = this.seatRequests.get(client.sessionId);
+    const inbox: FriendSeatInbox = {
+      revision: this.state.stateRevision,
+      waiting: host ? this.pendingNameBySession.size : 0,
+      requests: host ? [...this.seatRequests.values()] : own ? [own] : [],
+    };
+    client.send("friend_seats", inbox);
+  }
+
+  private handleFriendSeat(client: Client, command: FriendSeatCommand): void {
+    const stale = () => this.sendLobbyError(client, "seat_request_changed", "申请或座位已变化，请核对后重试。");
+    if (!this.isFriendLobby() || !command) return stale();
+    const session = client.sessionId;
+    if (command.action === "request") {
+      const name = this.pendingNameBySession.get(session);
+      if (!name || this.findFirstEmptySeatIndex() >= 0 || this.seatBySession.has(session) || this.seatRequests.has(session)
+          || !this.matchingLobbyBot(command.seatIndex, command.occupancyId)) return stale();
+      this.seatRequests.set(session, {
+        id: randomUUID(), name, seatIndex: command.seatIndex, occupancyId: command.occupancyId,
+      });
+    } else if (command.action === "cancel") {
+      const own = this.seatRequests.get(session);
+      if (!own || own.id !== command.id) return stale();
+      this.seatRequests.delete(session);
+    } else {
+      if (!this.isHostClient(client) || command.revision !== this.state.stateRevision) return stale();
+      const entry = [...this.seatRequests].find(([, request]) => request.id === command.id);
+      if (!entry) return stale();
+      const [guestId, request] = entry;
+      const guest = this.clients.find(candidate => candidate.sessionId === guestId);
+      const token = this.pendingTokenBySession.get(guestId);
+      if (!guest || !token || !this.pendingNameBySession.has(guestId) || this.seatBySession.has(guestId)
+          || this.seatByToken.has(token) || !this.matchingLobbyBot(request.seatIndex, request.occupancyId)) return stale();
+      if (command.action === "approve") {
+        // Replace in one synchronous claim. Never expose a vacant seat between two messages.
+        this.claimSeatForClient(guest, request.seatIndex, token, request.occupancyId);
+        return;
+      }
+      if (command.action !== "decline") return stale();
+      this.seatRequests.delete(guestId);
+      this.broadcastAvailableActions();
+      this.sendLobbyError(guest, "seat_declined", "房主暂未同意，请选择其他座位或等待。");
+      return;
+    }
+    this.broadcastAvailableActions();
+  }
+
   private handleClaimSeat(client: Client, payload: { seatIndex?: number }): void {
     if (this.state.roomMode === "match") {
       this.sendLobbyError(client, "fixed_match_seat", "快速配桌会按加入顺序安排座位，无需手动选座。");
@@ -1220,14 +1296,16 @@ export class FourColorGameRoom extends Room<{ state: GameState }> {
     this.claimSeatForClient(client, seatIndex, token);
   }
 
-  private claimSeatForClient(client: Client, seatIndex: number, token: string): boolean {
+  private claimSeatForClient(client: Client, seatIndex: number, token: string, replaceBot?: string): boolean {
     const targetSeatId = this.seatIdForIndex(seatIndex);
     const currentSeatId = this.seatBySession.get(client.sessionId);
     const profileToken = this.pendingProfileTokenBySession.get(client.sessionId)
       || (currentSeatId ? this.profileTokenBySeat.get(currentSeatId) : "")
       || "";
     const movingHost = Boolean(currentSeatId && currentSeatId === this.state.hostPlayerId);
-    if (this.state.players.has(targetSeatId) && currentSeatId !== targetSeatId) {
+    const replaced = replaceBot && !currentSeatId && this.isFriendLobby()
+      ? this.matchingLobbyBot(seatIndex, replaceBot) : undefined;
+    if ((replaceBot && !replaced) || (!replaced && this.state.players.has(targetSeatId) && currentSeatId !== targetSeatId)) {
       this.sendLobbyError(client, "seat_occupied", "该座位刚刚已被占用，请选择其他空位。");
       return false;
     }
@@ -1261,6 +1339,7 @@ export class FourColorGameRoom extends Room<{ state: GameState }> {
           .map(([, existingPlayer]) => existingPlayer.name),
       );
       player = new PlayerState();
+      if (replaced) player.cumulativeScore = replaced.cumulativeScore;
       player.clientId = targetSeatId;
       player.seatIndex = seatIndex;
       player.name = name;
@@ -1380,6 +1459,7 @@ export class FourColorGameRoom extends Room<{ state: GameState }> {
       bot.isBot = true;
       bot.isConfiguredBot = true;
       bot.botStrength = 50;
+      bot.occupancyId = randomUUID();
       bot.connected = false;
       plannedBots.push({ seatId, bot });
       plannedNames.push(bot.name);
@@ -1612,6 +1692,7 @@ export class FourColorGameRoom extends Room<{ state: GameState }> {
   }
 
   private removeUnseatedClientsForGameStart(): void {
+    this.seatRequests.clear();
     for (const client of this.clients) {
       if (this.seatBySession.has(client.sessionId)) {
         continue;
@@ -3794,7 +3875,14 @@ export class FourColorGameRoom extends Room<{ state: GameState }> {
     this.syncRoomMetadata();
     scheduleRoomSnapshot(this.exportRecoverySnapshot());
     this.logStateSnapshot("STATE");
+    for (const [session, request] of this.seatRequests) {
+      if (!this.isFriendLobby() || this.findFirstEmptySeatIndex() >= 0 || !this.pendingNameBySession.has(session)
+          || !this.matchingLobbyBot(request.seatIndex, request.occupancyId)) {
+        this.seatRequests.delete(session);
+      }
+    }
     for (const client of this.clients) {
+      this.sendSeatInbox(client);
       const seatId = this.seatBySession.get(client.sessionId);
       if (!seatId) {
         client.send("room_snapshot", this.buildRoomSnapshot());
@@ -4236,6 +4324,7 @@ export class FourColorGameRoom extends Room<{ state: GameState }> {
   }
 
   private syncClientState(client: Client): void {
+    this.sendSeatInbox(client);
     const seatId = this.seatBySession.get(client.sessionId);
     if (!seatId) {
       client.send("room_snapshot", this.buildRoomSnapshot());
