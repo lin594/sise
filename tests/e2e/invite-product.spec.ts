@@ -111,6 +111,10 @@ test("cold invite to a full bot table requires host consent and guest readiness"
     await expect(host.getByTestId("seat-1")).toContainText("受邀牌友");
     await expect(host.locator('[data-testid^="bot-settings-"]')).toHaveCount(2);
     await expect(start).toBeDisabled();
+    await guest.reload();
+    await expect(guest.getByTestId("seat-1")).toContainText("你");
+    await expect(guest.getByTestId("request-seat-1")).toHaveCount(0);
+    await expect(host.getByTestId("waiting-guests")).toHaveCount(0);
     await guest.getByTestId("lobby-ready").click();
     await expect(host.getByTestId("seat-ready-1")).toHaveText("已准备");
     await start.click();
