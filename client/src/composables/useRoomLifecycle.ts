@@ -124,6 +124,7 @@ export function useRoomLifecycle({ state, tutorial, connected, connect, startOff
       if (!startOfflinePractice(nickname, { restart })) throw new Error("单人练习启动失败，请重试。");
     } catch (error) {
       globalError.value = error instanceof Error ? error.message : "单人练习启动失败，请重试。";
+      void nextTick(() => document.querySelector<HTMLButtonElement>("[data-testid='mode-practice_bots']")?.focus());
       startingRoomMode.value = null;
     } finally {
       enteringLobby.value = false;
@@ -164,7 +165,7 @@ export function useRoomLifecycle({ state, tutorial, connected, connect, startOff
     maybeAutoStartPractice();
   }
 
-  async function finishTutorial(action: "practice" | "invite" | "return"): Promise<void> {
+  async function finishTutorial(action: "practice" | "restart" | "invite" | "return"): Promise<void> {
     if (enteringLobby.value || !tutorial.value || state.value?.phase !== "ended") return;
     enteringLobby.value = true;
     try {
@@ -179,7 +180,7 @@ export function useRoomLifecycle({ state, tutorial, connected, connect, startOff
       return;
     }
     if (action === "invite") await startFriendLobby();
-    if (action === "practice") startOfflinePracticeLobby();
+    if (action === "practice" || action === "restart") startOfflinePracticeLobby(action === "restart");
   }
 
   async function startPracticeLobby(tutorialTrack?: TutorialTrack) {

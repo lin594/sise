@@ -40,7 +40,13 @@
             <button type="button" data-testid="tutorial-change-track" :disabled="pending" @click="chooseTrack(null)">重选路线</button>
             <button v-if="answer?.correct && hasNextQuestion" class="primary" type="button"
               data-testid="tutorial-next-question" @click="nextQuestion">试试配组</button>
-            <button v-else-if="answer?.correct" ref="startButton" class="primary" type="button" :disabled="pending"
+            <button v-if="canStart && !drilling" type="button" :disabled="pending"
+              data-testid="tutorial-drill" @click="showDrill(0)">练吃碰开</button>
+            <button v-if="drilling && answer?.correct" type="button" :disabled="pending"
+              data-testid="tutorial-drill-next" @click="showDrill((drillIndex + 1) % drills.length)">
+              {{ drillIndex === drills.length - 1 ? "再练一次" : "下一题" }}
+            </button>
+            <button v-if="canStart" ref="startButton" class="primary" type="button" :disabled="pending"
               data-testid="tutorial-start-table" @click="start">{{ pending ? "正在进入…" : "上桌演练" }}</button>
           </div>
         </footer>
@@ -109,6 +115,39 @@ const lessons: Record<TutorialTrack, Question[]> = {
     },
   ],
 };
+// Fixed examples only. Actual responses always come from the game session.
+const meldActions = [{ id: "chi", label: "吃" }, { id: "peng", label: "碰" }, { id: "kai", label: "开" }];
+const drills: Question[] = [
+  {
+    title: "两张绿马，接第三张绿马",
+    tip: "上家打出绿马。你要把三张绿马亮成一组，选哪个动作？",
+    hand: exampleCards("green", ["ma", "ma"]),
+    action: "碰",
+    reason: "三张同色同字的普通牌只能碰，不能吃。",
+  },
+  {
+    title: "三张绿马，接第四张绿马",
+    tip: "换一手牌。上家打出绿马，轮到你响应。想让四张一起亮出来，选哪个动作？",
+    hand: exampleCards("green", ["ma", "ma", "ma"]),
+    action: "开",
+    reason: "手里三张再接一张，牌桌允许时才能开。",
+  },
+  {
+    title: "红车、红马，接一张红炮",
+    tip: "上家打出红炮，没人胡、开、碰。轮到你配齐红车马炮，选哪个动作？",
+    hand: [redJu, redMa],
+    action: "吃",
+    reason: "同色车、马、炮各一张，可以吃成一组。",
+  },
+].map(({ title, tip, hand, action, reason }, index) => ({
+  step: `吃碰开 · ${index + 1}/3`, title, tip, hand,
+  answers: meldActions.map(({ id, label }) => ({
+    id, label, correct: label === action,
+    feedback: label === action ? `答对了！${reason}` : `${reason}再试一次。`,
+  })),
+}));
+const drillIndex = ref(-1);
+const drilling = computed(() => drillIndex.value >= 0);
 const dialog = ref<HTMLElement | null>(null);
 const title = ref<HTMLHeadingElement | null>(null);
 const startButton = ref<HTMLButtonElement | null>(null);
@@ -116,8 +155,19 @@ const track = ref<TutorialTrack | null>(null);
 const questionIndex = ref(0);
 const answer = ref<Answer | null>(null);
 const submitted = ref(false);
-const question = computed(() => track.value ? lessons[track.value][questionIndex.value] : null);
+const question = computed(() => drilling.value ? drills[drillIndex.value]
+  : track.value ? lessons[track.value][questionIndex.value] : null);
 const hasNextQuestion = computed(() => track.value && questionIndex.value + 1 < lessons[track.value].length);
+
+const canStart = computed(() => drilling.value || (answer.value?.correct && !hasNextQuestion.value));
+
+async function showDrill(index: number) {
+  drillIndex.value = index;
+  answer.value = null;
+  submitted.value = false;
+  await nextTick();
+  focusTitle();
+}
 
 function focusTitle() { title.value?.focus({ preventScroll: true }); }
 onMounted(focusTitle);
@@ -128,6 +178,7 @@ watch(() => props.pending, pending => {
 }, { flush: "post" });
 
 async function chooseTrack(value: TutorialTrack | null) {
+  drillIndex.value = -1;
   track.value = value;
   questionIndex.value = 0;
   answer.value = null;
@@ -146,7 +197,7 @@ function attempt(option: Answer) {
   submitted.value = false;
 }
 function start() {
-  if (track.value && !props.pending && answer.value?.correct && !hasNextQuestion.value) {
+  if (track.value && !props.pending && canStart.value) {
     submitted.value = true;
     emit("start", track.value);
   }
@@ -234,6 +285,8 @@ footer { flex: none; }
 :global(.senior-mode .lesson-dialog) { font-size: max(17px, 1rem); }
 @container lesson-space (max-width: 390px) {
   .track-options { grid-template-columns: 1fr; }
+  .actions { gap: .25rem; }
+  .actions button { padding-inline: .35rem; }
   .answers.pictured button { flex-direction: column; gap: .1rem; }
 }
 @container lesson-space (max-height: 425px) {

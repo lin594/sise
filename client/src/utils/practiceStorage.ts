@@ -61,13 +61,21 @@ export function usePracticeStorage() {
     store({ ...currentRecord(), strength });
   }
 
-  function restorePractice(onlyRecent: boolean) {
+  function restorePractice(onlyRecent: boolean, restart = false) {
     const current = currentRecord();
     const saved = current.saved;
+    // The choice on screen belongs to one deal. A different tab may have
+    // finished or replaced it while the tutorial or confirmation was open.
+    if (!onlyRecent && saved?.id !== record.value.saved?.id) {
+      record.value = current;
+      throw new Error("本机练习进度已变化，请重新选择。");
+    }
+    if (restart) return null;
     if (!saved || (onlyRecent && !saved.resumeOnLoad)) return null;
     const session = OfflinePracticeSession.restore(saved.snapshot);
     if (!session) {
       store({ ...current, saved: null });
+      if (!onlyRecent) throw new Error("上次练习无法恢复。请点「直接练一局」重新发牌。");
       return null;
     }
     return { id: saved.id, session };
