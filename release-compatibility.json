@@ -1,12 +1,12 @@
 {
   "schemaVersion": 2,
   "redisSchemaVersion": 1,
-  "serverSourceTree": "baa0c8bc9cd77b932f76fc2cd62074149fe1f8ac",
+  "serverSourceTree": "4d8771ad1d09be6bd691d39731e1d4a8e3bddf86",
   "testedSourceSHAs": [
-    "a1cb1d58420b2ab715f10d700b54ad0f4d1c9a33"
+    "6f39a6e6805df42b7338360021902ecdf2abfebd"
   ],
   "testedImageIDs": [
-    "sha256:0cdd6e7afe18eb1a56fcf1bba48d45b5c0d5c1d1bc5479d0de597f7b3933a717"
+    "sha256:76c0f04ad0dbc0b8136257b1175dd2261dc8107d508aa49f58a38d527417e8c6"
   ],
-  "evidence": "docs/validation/recovery-baa0c8bc9cd7.md"
+  "evidence": "docs/validation/recovery-4d8771ad1d09.md"
 }
