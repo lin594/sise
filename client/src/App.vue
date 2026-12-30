@@ -213,7 +213,7 @@
       @start="startSelectedMode"
       @select-mode="startLobbyMode"
       @start-tutorial="startPracticeLobby"
-      @restart-practice="startOfflinePracticeLobby(true)"
+      @restart-practice="restartFrom = 'lobby'"
       @practice-strength="setPracticeStrength"
       @join-friend-room="joinFriendRoom"
       @copy-invite="copyInviteLink"
@@ -563,7 +563,9 @@
 
         <div class="end-actions">
           <template v-if="tutorial">
-            <button class="primary" type="button" data-testid="tutorial-practice" :disabled="!settlementReady || enteringLobby" @click="finishTutorial('practice')">自己练一局</button>
+            <button class="primary" type="button" data-testid="tutorial-practice" :disabled="!settlementReady || enteringLobby" @click="finishTutorial('practice')">{{ hasSavedPractice ? "继续上次练习" : "自己练一局" }}</button>
+            <button v-if="hasSavedPractice" class="ghost" type="button" data-testid="tutorial-new-practice"
+              :disabled="!settlementReady || enteringLobby" @click="restartFrom = 'tutorial'">开始新局</button>
             <button class="ghost" type="button" data-testid="tutorial-invite" :disabled="!settlementReady || enteringLobby" @click="finishTutorial('invite')">邀请朋友</button>
             <button class="ghost" type="button" data-testid="tutorial-return-to-modes" :disabled="!settlementReady || enteringLobby" @click="finishTutorial('return')">返回玩法选择</button>
           </template>
@@ -682,6 +684,15 @@
         </div>
       </div>
     </div>
+
+    <TableDialog v-if="restartFrom" id="practice-restart-dialog" title="放弃上次练习，重新发牌？"
+      alert @close="restartFrom = null">
+      <p>开始新局后，不能再继续上次练习。已完成的战绩会保留。</p>
+      <div class="practice-restart-actions">
+        <button type="button" @click="restartFrom = null">取消</button>
+        <button type="button" class="primary" data-testid="confirm-practice-restart" @click="confirmPracticeRestart">放弃并开新局</button>
+      </div>
+    </TableDialog>
 
     <div
       v-if="confirmingNextRound"
@@ -820,6 +831,7 @@ import LoginPage from "./components/LoginPage.vue";
 import ContextHint from "./components/ContextHint.vue";
 import { useInviteActions } from "./composables/useInviteActions";
 import { useContextHints, type HintConcept } from "./composables/useContextHints";
+import TableDialog from "./components/TableDialog.vue";
 import TutorialGuide from "./components/TutorialGuide.vue";
 import { openProductSession, beginProductMode, readyProductMode, failProductMode, trackProductEvent, productVisitId } from "@/utils/productAnalytics";
 import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
@@ -1413,6 +1425,14 @@ const {
   confirmReturnLobby,
   trapReturnLobbyFocus
 } = useSettlement({ state, huResult, roundResult, players, mySeatId, activeRoomId, nextRound, acceptSettlement, returnLobby, connect, connected, leaveRoom, joinError, matchClockSync, isEnded, isHost, resolvedOwnCardMode: settlementOwnCardMode, resolvedTableCardMode: settlementTableCardMode, entryName, globalError, enteredFrontLobby, handleLeaveRoom: () => handleLeaveRoom(), generateRandomNickname, cardLabel });
+const restartFrom = ref<"tutorial" | "lobby" | null>(null);
+function confirmPracticeRestart() {
+  const origin = restartFrom.value;
+  restartFrom.value = null;
+  if (origin === "tutorial") void finishTutorial("restart");
+  else if (origin === "lobby") startOfflinePracticeLobby(true);
+}
+
 const showPracticeIntroSettlement = ref(false);
 watch([settlementReady, () => tutorial.value?.step, () => Boolean(mySettlementPlayer.value)], ([ready, lessonStep, participant]) => {
   showPracticeIntroSettlement.value = false;
@@ -3656,6 +3676,12 @@ html[data-skin="puxian-house"] .layout .hu-panel :is(.score-total, .round-overvi
   display: flex;
   gap: 8px;
   margin-top: 14px;
+}
+
+.practice-restart-actions {
+  display: grid;
+  grid-template-columns: 1fr 1.5fr;
+  gap: 12px;
 }
 
 .practice-intro-note {
